@@ -43,6 +43,7 @@ export function eventRoutes(app: Hono<AppEnv>, deps: AppDeps, tail: OutboxTail):
       const page = await select(after ?? 0, limit);
       return c.json({ items: page.items, last_seq: page.lastSeq });
     }
+    const auth = c.get("auth");
     let cursor = after ?? (await latestSeq(deps.db));
     return streamSSE(c, async (stream) => {
       const abort = new AbortController();
@@ -50,10 +51,17 @@ export function eventRoutes(app: Hono<AppEnv>, deps: AppDeps, tail: OutboxTail):
       await stream.write("retry: 3000\n\n");
       let checkedAt = Date.now();
       let quietSince = Date.now();
-      while (!abort.signal.aborted) {
+      while (!abort.signal.aborted && !tail.closed) {
         // Read before the events: whatever comes after it ends the wait below.
         const head = tail.head;
         const batch = await select(cursor, 200);
+        if (batch.items.length && auth.user && (await credentialLost(auth))) {
+          await stream.writeSSE({
+            event: "stream.closed",
+            data: JSON.stringify({ reason: "forbidden" }),
+          });
+          break;
+        }
         for (const e of batch.items) {
           await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
         }
@@ -79,7 +87,12 @@ export function eventRoutes(app: Hono<AppEnv>, deps: AppDeps, tail: OutboxTail):
         }
         // Past `head`, not just `cursor`: newer events may all be about other pages,
         // and waiting for more than `cursor` would then end at once, forever.
-        await tail.wait(Math.max(cursor, head), Math.min(untilCheck, untilPing), abort.signal);
+        const grew = await tail.wait(
+          Math.max(cursor, head),
+          Math.min(untilCheck, untilPing),
+          abort.signal,
+        );
+        if (grew) checkedAt = 0;
       }
     });
   }
@@ -96,14 +109,15 @@ export function eventRoutes(app: Hono<AppEnv>, deps: AppDeps, tail: OutboxTail):
   });
 
   app.get(`${P}/pages/:page_id/events`, async (c) => {
-    const actor = c.get("auth").actor;
+    const auth = c.get("auth");
+    const actor = auth.actor;
     const loaded = await loadPage(read(), actor, c.req.param("page_id"), "read");
     const types = parseTypes(c.req.query("types"));
     const pageId = loaded.page.id;
     return respond(
       c,
       (after, limit) => selectPageEvents(read(), actor, { pageId, after, limit, types }),
-      () => pageLost(actor, pageId),
+      async () => (auth.user && (await credentialLost(auth))) || pageLost(actor, pageId),
     );
   });
 

@@ -270,6 +270,7 @@ export function handoffRoutes(app: Hono<AppEnv>, deps: AppDeps, tail: OutboxTail
     const signal = c.req.raw.signal;
     const deadline = Date.now() + timeout * 1000;
     for (;;) {
+      if (tail.closed) return c.body(null, 204);
       const seq = await latestSeq(deps.db);
       const got = await claimNext(auth, { session, ...(pageId ? { pageId } : {}) });
       if (got) return c.json(got);

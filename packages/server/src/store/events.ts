@@ -29,6 +29,10 @@ export async function appendEvent(
     created_at: ctx.now(),
   };
   await ctx.q.insertInto("events").values(row).execute();
+  if (ctx.eventChannel) {
+    // Empty, identical notifications coalesce within a transaction and are delivered at commit.
+    await sql`SELECT pg_notify(${ctx.eventChannel}, '')`.execute(ctx.q);
+  }
   return row;
 }
 
