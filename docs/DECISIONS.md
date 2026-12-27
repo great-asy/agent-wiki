@@ -465,6 +465,18 @@ All configurable (`limits.*`, §18.2).
   - **Picking a part of the page** uses the same frame: while it is on, the bridge catches the clicks and only describes what was picked.
 - Status: **proposed**.
 
+### D50. Knowledge-base sync compares readable pages with the last completed scan
+
+- Status: **proposed** (#177).
+- Context: a folder move or a change to space membership can add or remove many pages without publishing a version. Filtering the event stream by today's permissions also hides the very deletion or revocation that should remove a local file. Sending every removed id would reveal private pages.
+- **Recommendation** for §13.5:
+  - Use the space names and folder ids already accepted by the CLI (§10). Include subfolders, as search does, and count each page once. Saved searches have no resource or CLI command yet. Leave them for a later proposal.
+  - Compare two sets of page ids and fingerprints. Build the current set with `readableWhere` (D5) on every request, including continuations. Include all fields of the upsert in its fingerprint. Permissions are never read from a checkpoint (D20). Only the difference goes over the wire. A new rendition revision can invalidate a file independently of its page version.
+  - Return a single `remove` for an id in the old set but absent from the new one. The caller can remove the file without learning whether the page moved, was deleted or became private. An empty or inaccessible scope gives an empty current set.
+  - Bind each continuation to the user, credential, scope, baseline, position and fingerprint of the entire current set. Verify its integrity before use. Reject the continuation if the readable result changed. This trades a restart during concurrent edits for consistent pagination without a long-lived database transaction. It also avoids storing partially delivered page ids as a baseline.
+  - Keep completed baselines in `kb_checkpoints` (0019), shared by all instances. Store only the hash of the opaque checkpoint token, user and credential ids, scope, timestamps and a JSON map from page ids to fingerprints. Never store page text, titles or credentials in the map. A purged page's id must survive until reconciliation. A checkpoint grants no read access.
+  - Reuse an unchanged baseline while valid. Expire checkpoints after seven days, clean them up hourly and bound the cache per user. Eviction is safe because a client can always reconcile a fresh enumeration against its own file map. Measure scan cost against §20.5 before adding a separate change log.
+
 ### D23. Groups later
 
 - **Recommendation**: no groups in v0.x; grants are per user. A `groups` table with plugin-provided membership (e.g. chat groups, IdP groups) comes after v0.5.

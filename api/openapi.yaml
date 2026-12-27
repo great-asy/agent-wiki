@@ -50,6 +50,8 @@ tags:
     description: Publishing, reading and managing pages (§7, §8).
   - name: assets
     description: Images, video and files that pages use (§14.1, D44).
+  - name: kb
+    description: Knowledge-base mounts and incremental sync (§13.5, D50).
   - name: search
     description: Search and related pages (§13.3, §13.4, D39).
   - name: access
@@ -2317,6 +2319,94 @@ paths:
         "410": { $ref: "#/components/responses/Gone" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  # ───────────────────────────── KB mounts (D50) ─────────────────────────────
+  /changes:
+    get:
+      tags: [kb]
+      operationId: listChanges
+      summary: Changes to the pages I can read in a knowledge-base mount
+      description: |
+        Signed-in callers only. Tokens need `read`. Without `since`, enumerate all live
+        pages in scope. With it, return the net changes from that completed scan (D50).
+        Apply `readableWhere` and scope restrictions before comparison and pagination.
+        An unknown or inaccessible scope has the same result as an empty one.
+
+        Return one item per affected page, ordered by page id ascending. An `upsert`
+        supplies the current version and metadata. A `remove` can only name a page
+        returned in the caller's baseline, whether deleted, moved or no longer readable.
+        It never says why. No page bodies, event positions or hidden counts.
+
+        Repeat the same scope and since with each next_cursor as cursor. Only the last
+        response supplies a checkpoint. Save it after applying the entire scan, including
+        removals. A repeat of a completed scan may return the same checkpoint.
+        Cursors and checkpoints are opaque and bound to the caller, credential and scope.
+
+        A malformed, expired or mismatched token for either query field gives
+        `400 invalid_argument` with details.field set to that field. A changed readable
+        set or changed metadata during pagination also invalidates cursor. Discard
+        partial results and retry from the previous since. For an invalid since, omit
+        both fields and reconcile the complete result with the local file map (§13.5).
+      security:
+        - bearer: []
+        - session: []
+      parameters:
+        - name: scope
+          in: query
+          required: true
+          description: |
+            Space name (pages in that space) or folder id (including descendants,
+            deduplicated across folders). Folder membership never grants page access.
+          schema:
+            oneOf:
+              - $ref: "#/components/schemas/SpaceName"
+              - $ref: "#/components/schemas/FolderId"
+        - name: since
+          in: query
+          description: The checkpoint from a completed scan of this scope.
+          schema: { $ref: "#/components/schemas/KbToken" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of changes. An empty result still returns a checkpoint.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KbChanges" }
+              examples:
+                first:
+                  summary: First page of a scan with limit=1
+                  value:
+                    items:
+                      - type: upsert
+                        page: pg_7f3k2m9qx0ab
+                        version: { id: v_aaaaaaaaaaaa, number: 3 }
+                        address: awiki://team-design/overview
+                        url: https://wiki.example.com/p/pg_7f3k2m9qx0ab
+                        title: Overview
+                        updated_at: 1766140000000
+                        rendition_revision: r3
+                    next_cursor: continueA
+                    checkpoint: null
+                last:
+                  summary: Last page of the same incremental scan
+                  value:
+                    items: [{ type: remove, page: pg_bbbbbbbbbbbb }]
+                    next_cursor: null
+                    checkpoint: baselineB
+                unchanged:
+                  summary: No changes since baselineB
+                  value: { items: [], next_cursor: null, checkpoint: baselineB }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   # ───────────────────────────── search (D39) ─────────────────────────────
   /assets:
     get:
@@ -3852,6 +3942,62 @@ components:
       type: string
       pattern: "^awiki_[A-Za-z0-9_-]{43}$"
       description: Plaintext API token; shown once.
+
+    # ── knowledge-base mounts (§13.5, D50) ──
+    KbToken:
+      type: string
+      minLength: 1
+      maxLength: 1024
+      description: Opaque continuation or completed-scan token. The two uses are distinct.
+    KbChanges:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, checkpoint]
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/KbUpsert"
+              - $ref: "#/components/schemas/KbRemoval"
+        next_cursor:
+          description: Continue this scan, or null when complete.
+        checkpoint:
+          description: Baseline for the next sync, available only on the final page.
+      oneOf:
+        - properties:
+            items: { minItems: 1 }
+            next_cursor: { $ref: "#/components/schemas/KbToken" }
+            checkpoint: { type: "null" }
+        - properties:
+            next_cursor: { type: "null" }
+            checkpoint: { $ref: "#/components/schemas/KbToken" }
+    KbUpsert:
+      type: object
+      additionalProperties: false
+      required: [type, page, version, address, url, title, updated_at, rendition_revision]
+      properties:
+        type: { type: string, const: upsert }
+        page: { $ref: "#/components/schemas/PageId" }
+        version: { $ref: "#/components/schemas/VersionRef" }
+        address: { type: string }
+        url: { type: string, format: uri }
+        title: { type: string }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        rendition_revision:
+          type: string
+          minLength: 1
+          description: |
+            Opaque per-version marker. A change requires fetching the rendition again,
+            even if the version is unchanged (e.g. new renderer or image captions).
+    KbRemoval:
+      type: object
+      additionalProperties: false
+      required: [type, page]
+      properties:
+        type: { type: string, const: remove }
+        page: { $ref: "#/components/schemas/PageId" }
 
     # ── list envelope ──
     ListEnvelope:

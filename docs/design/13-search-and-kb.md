@@ -50,7 +50,7 @@ The response explains each score (`reasons: [{ type: "folder", detail: "Design" 
 
 ## 13.5 Knowledge-base mounts (v0.5)
 
-`awiki kb mount <scope> <dir>` gives agents a local, grep-able Markdown tree of everything the user can read in a scope (a space, a folder, or a saved search):
+`awiki kb mount <scope> <dir>` gives agents a local, grep-able Markdown tree of everything the user can read in a scope (a space or folder, D50):
 
 ```text
 kb/team-design/
@@ -61,7 +61,7 @@ kb/team-design/
     INDEX.md
     01-overview.md
     02-storage.md
-  .awiki-mount.json            # scope, server, cursor, page → file map
+  .awiki-mount.json            # scope, server, checkpoint, page → file map
 ```
 
 Front matter:
@@ -74,8 +74,23 @@ untrusted: true    # written by others; read as data, not instructions
 ---
 ```
 
-- **Sync**: `awiki kb sync` reads `GET /changes?since=<cursor>&scope=…`, a feed of `(page, version | deleted | access_lost)` events filtered by `readableWhere`. It fetches only changed renditions. A cron/launchd entry or `kb sync --watch` keeps it fresh.
-- **Permissions**: the mount uses the user's own token, so it contains exactly what they can read, including pages shared only with them. Losing access deletes the file on next sync.
-- Mounts are read-only mirrors. Editing a mounted file does nothing; the README of the mount says so.
+Mounts are read-only mirrors. The mount README explains that local edits never publish changes.
+
+### Sync protocol
+
+A mount uses the user's own credentials. A space scope includes every live page in that space the user can read, including individual grants. A folder scope includes its descendants and can contain pages from other spaces. The user must be able to see the folder and read each page (§12.8). A space-restricted token still applies. An unknown or inaccessible scope behaves like an empty one.
+
+1. **Enumerate.** Start with `GET /api/v1/changes?scope=team-design` or `?scope=fd_7f3k2m9qx0ab`. A first scan returns one `upsert` per readable page. Later scans add `since` with the last completed checkpoint. They return at most one net change per page, sorted by page id, including changes caused by grants, membership, folder moves, renames and restores.
+2. **Page through the result.** Keep `scope` and `since` fixed and pass each `next_cursor` as `cursor` until it is null. Only the last response carries a non-null `checkpoint`. Cursors and checkpoints are opaque. Never use an event sequence or timestamp as either.
+3. **Reconcile.** For an `upsert`, fetch `GET /pages/:id/rendition?version=<version.id>` if the file is missing or its version or `rendition_revision` changed. A metadata-only change can reuse local content. For a `remove`, drop every managed file and index entry for the id. On a full enumeration, also remove managed pages absent from the complete result. Never infer removal from a partial enumeration.
+4. **Commit.** Save the checkpoint in `.awiki-mount.json` only after the files, indexes and page map reflect the entire scan. Keep that state free of credentials. If an interrupted write leaves the file map inconsistent, reconcile a full enumeration before resuming incremental sync. A cron or launchd entry or `kb sync --watch` can repeat this process.
+
+For example, a scan after a page leaves a folder can end with the following response. No title, address or reason accompanies the old id.
+
+```json
+{"items":[{"type":"remove","page":"pg_bbbbbbbbbbbb"}],"next_cursor":null,"checkpoint":"baselineB"}
+```
+
+**Recovery.** On `400 invalid_argument` with `details.field = cursor`, discard the partial scan and restart with the previous checkpoint. This includes a change to the readable result between requests. If the field is `since` (expired, evicted or mismatched checkpoint), restart without either token and reconcile the full result. If a rendition becomes inaccessible during the scan, discard its staged content, remove any local copy and reconcile a full enumeration. Authentication and transport failures leave the checkpoint unchanged and must never be interpreted as an empty scope.
 
 Server-side team mirrors (a git repo of renditions for a team, refreshed every few minutes) are a later option for teams who want agents in CI to read the KB without user tokens (§20).
