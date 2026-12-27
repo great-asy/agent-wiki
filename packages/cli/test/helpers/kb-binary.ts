@@ -11,7 +11,7 @@ import { freePorts } from "./ports.js";
 const BIN = fileURLToPath(new URL("../../dist/bin.js", import.meta.url));
 
 /** A listening server and isolated CLI homes for mount and incremental-sync scenarios. */
-export function useKbBinary() {
+export function useKbBinary(serverEnv: () => Record<string, string> = () => ({})) {
   let server: RunningServer;
   let root: string;
   let url: string;
@@ -20,6 +20,7 @@ export function useKbBinary() {
     root = await realpath(await mkdtemp(join(tmpdir(), "awiki-kb-bin-")));
     const [port, contentPort] = await freePorts();
     url = `http://127.0.0.1:${port}`;
+    const env = serverEnv();
     const { config } = loadStartConfig({
       flags: {
         data: join(root, "data"),
@@ -28,10 +29,10 @@ export function useKbBinary() {
         publicUrl: url,
         contentUrl: `http://localhost:${contentPort}`,
       },
-      env: {},
+      env,
       cwd: root,
     });
-    server = await startServer(config, {});
+    server = await startServer(config, env);
   }, 30_000);
   afterAll(async () => {
     await server?.close();

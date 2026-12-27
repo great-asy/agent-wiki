@@ -10,6 +10,7 @@ import {
 } from "@awiki/core";
 import type { Hono } from "hono";
 import { sql } from "kysely";
+import { publicPages } from "../captions/service.js";
 import { passKey } from "../config.js";
 import { signKbCursor, verifyKbCursor } from "../content/pass.js";
 import { requireScope } from "../http/auth.js";
@@ -31,6 +32,7 @@ async function currentPages(
   actor: Actor,
   scope: string,
   publicUrl: string,
+  captionProvider?: string,
 ): Promise<KbUpsert[]> {
   const filters: SearchScope = {};
   const folder = isId("folder", scope);
@@ -69,7 +71,17 @@ async function currentPages(
     ])
     .orderBy("pages.id");
   if (!folder) query = query.where("spaces.name", "=", scope);
-  return (await query.execute()).map((r) => ({
+  const withRevision = captionProvider
+    ? query
+        .leftJoin("rendition_captions as c", (j) =>
+          j
+            .onRef("c.version_id", "=", "versions.id")
+            .on("c.provider", "=", captionProvider)
+            .on("pages.id", "in", publicPages(ctx)),
+        )
+        .select("c.revision as captionRevision")
+    : query.select(sql<null>`null`.as("captionRevision"));
+  return (await withRevision.execute()).map((r) => ({
     type: "upsert",
     page: r.id,
     version: { id: r.version, number: r.number },
@@ -80,9 +92,9 @@ async function currentPages(
     // Ordinary pages render identically before and after the cache fills. Apps
     // acquire their browser-rendered Markdown asynchronously at the same version.
     rendition_revision:
-      r.kind === "app" && r.renderer !== null
+      (r.kind === "app" && r.renderer !== null
         ? hashSecret(JSON.stringify([r.renderer, r.markdown_sha256, r.data_sha256]))
-        : RENDERER,
+        : RENDERER) + (r.captionRevision ? `+captions.${r.captionRevision}` : ""),
   }));
 }
 
@@ -111,7 +123,13 @@ export function changesRoutes(app: Hono<AppEnv>, deps: AppDeps) {
           await sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`.execute(ctx.q);
         return {
           previous: await baseline(ctx, mount, since),
-          pages: await currentPages(ctx, auth.actor, scope, deps.config.publicUrl),
+          pages: await currentPages(
+            ctx,
+            auth.actor,
+            scope,
+            deps.config.publicUrl,
+            deps.captions?.fingerprint,
+          ),
           now: ctx.now(),
         };
       },

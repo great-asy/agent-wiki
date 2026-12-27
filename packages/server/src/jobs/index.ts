@@ -26,6 +26,7 @@ export interface JobDeps {
   config?: ServerConfig;
   chromium?: AppDeps["chromium"];
   indexer?: RenderDeps["indexer"];
+  captions?: AppDeps["captions"];
   clock?: Clock;
   log?: (message: string) => void;
 }
@@ -48,11 +49,13 @@ export function jobHandlers(deps: JobDeps): JobHandlers {
     : {};
   return {
     ...handlers,
+    ...(deps.captions && { caption: deps.captions.handler() }),
     [RENDER_JOB]: renderHandler({
       db,
       blobs,
       clock,
       ...app,
+      wakeOnRender: Boolean(deps.captions),
       ...(deps.indexer ? { indexer: deps.indexer } : {}),
     }),
     [COVER_JOB]: coverHandler({ deps: appDeps, chromium: chromium ?? null, fetch }),

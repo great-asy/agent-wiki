@@ -1,6 +1,7 @@
 import type { Actor } from "@awiki/core";
 import type { BlobStore } from "../blobs/index.js";
 import type { Chromium } from "../browser/chromium.js";
+import type { Captions } from "../captions/service.js";
 import type { ServerConfig } from "../config.js";
 import type { Db } from "../db/connect.js";
 import type { SessionsTable, TokensTable, UsersTable } from "../db/schema.js";
@@ -18,6 +19,7 @@ export interface AppDeps {
   indexer?: SearchIndexer;
   /** Semantic search, when an embeddings provider is configured (D41). */
   vectors?: Vectors;
+  captions?: Captions;
   /** The headless browser for PDFs, covers and the text of apps, when there is one (§14.7). */
   chromium?: Chromium;
 }
