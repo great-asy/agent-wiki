@@ -27,6 +27,7 @@ import { DISPLAY_FLAGS, display, OPEN_FLAGS, open } from "./commands/display.js"
 import { FOLDER_FLAGS, folder } from "./commands/folder.js";
 import { HANDOFF_FLAGS, handoff, WATCH_FLAGS, watch } from "./commands/handoff.js";
 import { HOOK_FLAGS, hook } from "./commands/hook.js";
+import { KB_FLAGS, kb } from "./commands/kb.js";
 import { LINK_FLAGS, link } from "./commands/link.js";
 import {
   DELETE_FLAGS,
@@ -98,6 +99,7 @@ export const COMMANDS: Record<string, { flags: FlagSpec; run: Command }> = {
   password: { flags: PASSWORD_FLAGS, run: password },
   sessions: { flags: SESSIONS_FLAGS, run: sessions },
   invite: { flags: INVITE_FLAGS, run: invite },
+  kb: { flags: KB_FLAGS, run: kb },
   folder: { flags: FOLDER_FLAGS, run: folder },
   space: { flags: SPACE_FLAGS, run: space },
   comments: { flags: COMMENTS_FLAGS, run: comments },
