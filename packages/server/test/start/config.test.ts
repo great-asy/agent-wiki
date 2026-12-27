@@ -64,6 +64,7 @@ describe("loadStartConfig", () => {
       blobsDir: "/srv/awiki-data/blobs",
       s3: null,
       trustProxy: 0,
+      captions: null,
       embeddings: null,
       databaseCa: null,
       contentExternal: "https",

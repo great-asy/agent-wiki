@@ -171,7 +171,7 @@ describe("route contract", () => {
     "POST /access-requests/{access_request_id}/reject",
     // v0.5 knowledge-base mounts (D50)
     "GET /changes",
-    // v0.5 read stats (D52)
+    // v0.5 read stats (D53)
     "GET /pages/{page_id}/reads",
     // §18.6 metrics (#156); outside /api/v1
     "GET /metrics",
@@ -212,6 +212,12 @@ describe("route contract", () => {
         }
       }
     }
+  });
+});
+
+describe("OIDC-only sign-in (D52)", () => {
+  it.each(["/auth/login", "/invites/accept"])("documents local rejection on %s", (path) => {
+    expect(spec.paths[path].post.responses["403"].$ref).toBe("#/components/responses/Forbidden");
   });
 });
 
@@ -315,28 +321,96 @@ describe("image caption contract (D51)", () => {
   });
 });
 
-describe("read stats contract (D52)", () => {
+describe("read stats contract (D53)", () => {
   const op = spec.paths["/pages/{page_id}/reads"].get;
   const schemas = spec.components.schemas;
   const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
   const json = op.responses["200"].content["application/json"];
+  const [shown, hidden] = schemas.ReadWindow.oneOf;
+  type Counts = Record<string, number | null>;
+  type Answer = Record<"last_7_days" | "last_30_days" | "all_time", Counts>;
+  const examples = Object.values(json.examples).map((e) => (e as { value: Answer }).value);
 
-  it("needs sign-in and canRead, and never names a reader", () => {
+  /** Every object schema reachable from PageReads, with $refs followed. */
+  function objectsIn(s: Record<string, unknown>, out = new Set<Record<string, unknown>>()) {
+    const r = s.$ref as string | undefined;
+    if (r) return objectsIn(schemas[r.split("/").at(-1) as string], out);
+    if (s.properties) out.add(s);
+    const props = (s.properties ?? {}) as Record<string, Record<string, unknown>>;
+    for (const v of Object.values(props)) objectsIn(v, out);
+    for (const v of (s.oneOf ?? []) as Record<string, unknown>[]) objectsIn(v, out);
+    return out;
+  }
+  const flat = (t: string) => t.replace(/\s+/g, " ");
+
+  it("needs sign-in and canRead, names the CLI command, and never names a reader", () => {
     expect(op.security).toEqual([{ bearer: [] }, { session: [] }]);
     expect(op.parameters).toEqual([{ $ref: "#/components/parameters/PageIdPath" }]);
     expect(op.description).toContain("`canRead`");
+    expect(op.description).toContain("CLI `awiki reads <page> --json` (#192)");
     expect(op.responses["404"]).toEqual({ $ref: "#/components/responses/NotFound" });
     expect(json.schema).toEqual(ref("PageReads"));
     // No field of the stats can carry a person.
-    const shapes = [schemas.PageReads, schemas.ReadWindow, schemas.PageReads.properties.all_time];
+    const shapes = [...objectsIn(ref("PageReads"))];
+    expect(shapes.length).toBe(4); // PageReads, shown and hidden window, all_time
     for (const s of shapes) {
       expect(s.additionalProperties).toBe(false);
-      for (const k of Object.keys(s.properties)) expect(k).not.toMatch(/user|handle|actor|who/);
+      for (const k of Object.keys(s.properties as object))
+        expect(k).not.toMatch(/user|handle|actor|who/);
     }
   });
 
-  it("hides counts under 5 and covers finished UTC days, 7 and 30 of them", () => {
-    expect(schemas.ReadCount.oneOf).toEqual([{ type: "integer", minimum: 5 }, { type: "null" }]);
+  it("gives no time: `through` is the only date, and no field is a timestamp", () => {
+    const shapes = [...objectsIn(ref("PageReads"))];
+    const fields = shapes.flatMap((s) =>
+      Object.entries(s.properties as Record<string, { format?: string }>),
+    );
+    expect(fields.filter(([, f]) => f.format).map(([k, f]) => [k, f.format])).toEqual([
+      ["through", "date"],
+    ]);
+    for (const [k] of fields) expect(k).not.toMatch(/_at$|timestamp|hour|minute|last_read|first/);
+    const p = schemas.PageReads.properties;
+    expect(p.through.description).toContain("Never today");
+    expect(flat(p.through.description)).toContain("the last finished day the hourly fold has");
+    for (const ex of Object.values(json.examples) as { value: Record<string, unknown> }[])
+      expect(ex.value.through).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("shows a window whole or not at all: readers null means reads null", () => {
+    expect(schemas.ReadWindow.oneOf).toHaveLength(2);
+    expect(shown.properties.readers.$ref).toBe(ref("ReadCount").$ref);
+    expect(shown.properties.reads.$ref).toBe(ref("ReadCount").$ref);
+    expect(hidden.properties).toEqual({ readers: { type: "null" }, reads: { type: "null" } });
+    for (const s of [shown, hidden]) expect(s.required).toEqual(["readers", "reads"]);
+    expect(schemas.ReadWindow.description).toContain("at least 5 people other than the caller");
+    expect(flat(op.description)).toContain("at least 5 people other than the caller");
+    for (const ex of examples)
+      for (const w of [ex.last_7_days, ex.last_30_days]) {
+        expect(w.readers === null).toBe(w.reads === null);
+      }
+    // The quiet example is a page shared with two people: nothing shows at all.
+    expect(json.examples.quiet.value).toMatchObject({
+      last_7_days: { readers: null, reads: null },
+      last_30_days: { readers: null, reads: null },
+      all_time: { reads: null },
+    });
+  });
+
+  it("rounds every shown number down to a multiple of 5, so subtracting gives no exact count", () => {
+    expect(schemas.ReadCount).toMatchObject({ type: "integer", minimum: 5, multipleOf: 5 });
+    expect(schemas.PageReads.properties.all_time.properties.reads.oneOf).toEqual([
+      ref("ReadCount"),
+      { type: "null" },
+    ]);
+    const shownNumbers = examples.flatMap((ex) =>
+      [ex.last_7_days, ex.last_30_days, ex.all_time].flatMap((w) => Object.values(w)),
+    );
+    expect(shownNumbers.some((n) => n !== null)).toBe(true);
+    // So any difference of two shown numbers (two windows, or two days) is a whole step.
+    for (const n of shownNumbers) if (n !== null) expect(n % 5).toBe(0);
+  });
+
+  it("hides the smaller windows first, so no shown window minus another gives a hidden one", () => {
     const p = schemas.PageReads.properties;
     expect(schemas.PageReads.required).toEqual([
       "page",
@@ -345,19 +419,25 @@ describe("read stats contract (D52)", () => {
       "last_30_days",
       "all_time",
     ]);
-    expect(p.through).toMatchObject({ type: "string", format: "date" });
-    expect(p.through.description).toContain("Never today");
     expect(p.last_7_days.description).toContain("7 UTC days");
     expect(p.last_30_days.description).toContain("30 UTC days");
-    expect(schemas.ReadWindow.properties.readers.$ref).toBe(ref("ReadCount").$ref);
-    expect(schemas.ReadWindow.properties.reads.$ref).toBe(ref("ReadCount").$ref);
+    expect(flat(p.all_time.description)).toContain("`null` whenever `last_30_days` is hidden");
     // People are told apart for 30 days only (per-user rows' retention, §18.4).
     expect(Object.keys(p.all_time.properties)).toEqual(["reads"]);
-    type Counts = Record<string, number | null>;
-    for (const ex of Object.values(json.examples) as { value: Record<string, Counts> }[]) {
-      for (const w of [ex.value.last_7_days, ex.value.last_30_days, ex.value.all_time]) {
-        for (const n of Object.values(w ?? {})) if (n !== null) expect(n).toBeGreaterThanOrEqual(5);
+    // Windows nest (7 ⊂ 30 ⊂ all), and the shown ones are always the larger ones.
+    for (const ex of examples) {
+      if (ex.last_30_days.readers === null) {
+        expect(ex.last_7_days.readers).toBeNull();
+        expect(ex.all_time.reads).toBeNull();
       }
+      if (ex.last_7_days.reads !== null && ex.last_30_days.reads !== null) {
+        expect(ex.last_30_days.reads).toBeGreaterThanOrEqual(ex.last_7_days.reads);
+        expect(ex.last_30_days.readers as number).toBeGreaterThanOrEqual(
+          ex.last_7_days.readers as number,
+        );
+      }
+      if (ex.all_time.reads !== null)
+        expect(ex.all_time.reads).toBeGreaterThanOrEqual(ex.last_30_days.reads as number);
     }
   });
 
@@ -373,11 +453,20 @@ describe("read stats contract (D52)", () => {
   });
 
   it("adds co-reading to related pages with a 7-day window and no names or counts", () => {
-    const item = schemas.RelatedPage.properties.reasons.items.properties;
+    const items = schemas.RelatedPage.properties.reasons.items;
+    const item = items.properties;
     expect(item.type.enum).toContain("co_read");
-    expect(item.type.description).toContain("at least 3 people other than the caller");
-    expect(item.type.description).toContain("at most 6 days apart (a 7-day window)");
-    expect(item.type.description).toContain("within the 30 days");
+    const why = flat(item.type.description);
+    expect(why).toContain("amends D39");
+    expect(why).toContain("at least 5 people other than the caller");
+    expect(why).toContain("finished UTC days (never today)");
+    expect(why).toContain("at most 6 days apart (a 7-day window)");
+    expect(why).toContain("within the 30 days");
     expect(item.detail.description).toContain("never a name or a count");
+    // The detail is pinned: one fixed text for every co_read reason.
+    expect(items.if).toEqual({ required: ["type"], properties: { type: { const: "co_read" } } });
+    expect(items.then).toEqual({
+      properties: { detail: { const: "read together within 7 days" } },
+    });
   });
 });

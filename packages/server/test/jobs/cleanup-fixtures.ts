@@ -269,13 +269,13 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
           created_at: now,
         })
         .execute();
-      // Read stats (D52): the other user read it, and the linker, on the same day.
+      // Read stats (D53): the other user read it, and the linker, on the same day.
       const day = Math.floor(now / DAY);
       await q
         .insertInto("page_readers")
         .values([
-          { page_id: page.id, day, user_id: otherId, reads: 2, first_at: now, last_at: now },
-          { page_id: linker.page.id, day, user_id: otherId, reads: 1, first_at: now, last_at: now },
+          { page_id: page.id, day, user_id: otherId, reads: 2, last_at: now },
+          { page_id: linker.page.id, day, user_id: otherId, reads: 1, last_at: now },
         ])
         .execute();
       await q

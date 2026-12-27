@@ -40,6 +40,25 @@ export interface SpacesTable {
   created_at: number;
 }
 
+export interface OidcIdentitiesTable {
+  issuer: string;
+  subject: string;
+  user_id: string;
+  created_at: number;
+}
+
+export interface OidcLoginsTable {
+  state_hash: string;
+  browser_hash: string;
+  issuer: string;
+  client_id: string;
+  nonce: string;
+  verifier: string;
+  next_path: string;
+  created_at: number;
+  expires_at: number;
+}
+
 export interface SessionsTable {
   id: string;
   user_id: string;
@@ -252,19 +271,19 @@ export interface KbCheckpointsTable {
 }
 
 /**
- * Who read a page on a UTC day (0021, D52): kept 30 days, never returned by
- * the API. `day` is the UTC day number, `floor(ms / 86_400_000)`.
+ * Who read a page on a UTC day (0022, D53): kept 30 days, never returned by
+ * the API. `day` is the UTC day number, `floor(ms / 86_400_000)`. `last_at`
+ * is the last counted read, on `day`, kept only for the 30-minute repeat rule.
  */
 export interface PageReadersTable {
   page_id: string;
   day: number;
   user_id: string;
   reads: number;
-  first_at: number;
   last_at: number;
 }
 
-/** Daily read counts per page (0021, D52), folded from `page_readers`. Names nobody. */
+/** Daily read counts per page (0022, D53), folded from `page_readers`. Names nobody. */
 export interface PageReadsTable {
   page_id: string;
   day: number;
@@ -437,6 +456,8 @@ export interface Database {
   blobs: BlobsTable;
   users: UsersTable;
   spaces: SpacesTable;
+  oidc_identities: OidcIdentitiesTable;
+  oidc_logins: OidcLoginsTable;
   sessions: SessionsTable;
   invites: InvitesTable;
   tokens: TokensTable;
@@ -498,6 +519,18 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "default_visibility",
     "avatar_sha256",
     "created_at",
+  ],
+  oidc_identities: ["issuer", "subject", "user_id", "created_at"],
+  oidc_logins: [
+    "state_hash",
+    "browser_hash",
+    "issuer",
+    "client_id",
+    "nonce",
+    "verifier",
+    "next_path",
+    "created_at",
+    "expires_at",
   ],
   sessions: [
     "id",
@@ -700,7 +733,7 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "created_at",
     "expires_at",
   ],
-  page_readers: ["page_id", "day", "user_id", "reads", "first_at", "last_at"],
+  page_readers: ["page_id", "day", "user_id", "reads", "last_at"],
   page_reads: ["page_id", "day", "readers", "reads"],
   version_exports: ["version_id", "kind", "sha256", "size", "mime", "created_at"],
   events: ["seq", "id", "type", "page_id", "actor_id", "payload", "created_at"],

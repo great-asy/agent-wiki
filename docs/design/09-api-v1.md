@@ -86,7 +86,7 @@ Every write accepts `Idempotency-Key: <1–128 printable chars>`. The server sto
 | v0.2 | `POST /comments/:id/handoffs`, `GET /handoffs?role=&state=&page=`, `GET /handoffs/:id`, `POST /handoffs/watch` (long poll that claims), `POST /handoffs/:id/{claim,working,done,failed}`, `GET /pages/:id/events` (SSE), `GET /events` (SSE, mine), `PUT/DELETE /pages/:id/subscription` |
 | v0.3 | `GET /search?q=&space=&folder=&kind=`, `GET /pages/:id/related`, `GET /notifications`, `POST /notifications/read` (D40), `GET/POST /pages/:id/share-links`, `DELETE /share-links/:id`, `POST /share-links/redeem` (secret in the body, D38), `POST /pages/:id/access-requests`, `GET /access-requests` (pages I manage), `POST /access-requests/:id/{approve,reject}`, space members |
 | v0.4 | `POST /blobs:check`, `PUT /blobs/:sha256`, `GET/POST /assets`, `GET/DELETE /assets/:id`, `GET /assets/:id/content`, `GET /pages/:id/assets`, `POST/GET /pages/:id/pdf`, `GET /pages/:id/cover`, `POST/GET /comments/:id/crop`, app publish via manifest (§14.4) |
-| v0.5 | `GET /changes?scope=&since=&cursor=&limit=` (initial enumeration and net changes for mounts, §13.5, D50), `GET /pages/:id/reads` (read counts, §18.6, D52), OIDC routes, webhooks (`/webhooks…`) |
+| v0.5 | `GET /changes?scope=&since=&cursor=&limit=` (initial enumeration and net changes for mounts, §13.5, D50), OIDC on the app origin (§12.7, D52), `GET /pages/:id/reads` (read counts, §18.6, D53; `awiki reads`, #192), webhooks (`/webhooks…`) |
 
 ## 9.7 Example: publish
 

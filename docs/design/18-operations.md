@@ -32,12 +32,14 @@ Precedence: flags > env > config file (`--config awiki.toml`) > defaults. The fi
 | `embeddings` / `AWIKI_EMBEDDINGS` | `none` | `openai-compatible:<base url>:<model>` turns on semantic search (§13.3, D41). **Page text, private pages included, and search queries are then sent to that server**; use one you run yourself, or one you trust with all of it |
 | `embeddings_dims`, `embeddings_min` / `AWIKI_EMBEDDINGS_DIMS`, `AWIKI_EMBEDDINGS_MIN` | `512`, `0.3` | Vector length to ask for (`0`: the model's own), and the least similarity that counts as a match |
 | `AWIKI_EMBEDDINGS_KEY` (env only) | none | API key for the embeddings server |
-| `AWIKI_CAPTIONS` (env only) | `none` | `openai-compatible:<base-url>:<model>` sends eligible public image bytes to a trusted vision provider (§13.1, D51) |
+| `AWIKI_CAPTIONS` (env only) | `none` | `openai-compatible:<base-url>:<model>` sends eligible public image bytes to a trusted vision provider (§13.1, D51). See the [deployment guide](../deploy/image-captions.md) |
 | `AWIKI_CAPTIONS_KEY` (env only) | none | Optional API key for the caption provider |
 | `chromium` / `AWIKI_CHROMIUM` | auto-detect | path, or `off`; PDFs, covers and the text of apps (§14.7) |
 | `chromium_sandbox` / `AWIKI_CHROMIUM_SANDBOX` | `on` | `off` where the container forbids it (§14.7) |
 | `content.external` | `https` | `https` or `none` (§16.2) |
-| `signup` | `invite` | `open`, `invite`, `oidc-only` |
+| `signup` / `AWIKI_SIGNUP` | `invite` | `invite` permits local accounts alongside configured OIDC. `oidc-only` blocks local sign-in and invite acceptance. The reserved `open` value retains invite behavior. |
+| `AWIKI_OIDC_ISSUER`, `AWIKI_OIDC_CLIENT_ID`, `AWIKI_OIDC_CLIENT_SECRET` (env only) | off | Exact issuer URL and confidential client credentials for D52. Register `<public_url>/login/oidc/callback`. |
+| `AWIKI_OIDC_DOMAINS` (env only) | none | Comma-separated exact mappings such as `example.org=member,partners.example.org=visitor`. Unlisted domains are denied. |
 | `limits.*` | see D18 | body size, uploads, quotas, rate limits |
 
 ## 18.3 Backups
@@ -82,8 +84,8 @@ awiki server verify --database-url "$DATABASE_URL" --blobs "s3://bucket/blobs?en
 | Soft-deleted pages | 30 days, then purged (rows; blobs stay until GC) |
 | Idempotency keys | 7 days (D4) |
 | KB checkpoints (v0.5, D50) | Up to 7 days. An expired or evicted checkpoint requires a new enumeration (§13.5) |
-| Per-person read records, `page_readers` (v0.5, D52) | Their UTC day and the 30 days after it, then deleted; a purged page's rows go with it |
-| Daily read counts, `page_reads` (v0.5, D52) | As long as the page; a purged page's rows go with it |
+| Per-person read records, `page_readers` (v0.5, D53) | Their UTC day and the 30 days after it, then deleted (longer only while the hourly fold is behind, so the 30-day window ending at `through` stays whole); a purged page's rows go with it |
+| Daily read counts, `page_reads` (v0.5, D53) | As long as the page; a purged page's rows go with it |
 | App file uploads (who sent which file) | 7 days; a file no page has by then must be sent again (blobs stay until GC) |
 | Passes | Not stored (stateless) |
 | Handoffs | Finished ones 90 days; a purged page's handoffs are deleted with it |
@@ -103,7 +105,7 @@ Purging a page deletes the rows that name the page, its versions or its comments
 
 - Structured JSON logs (one line per request: request id, actor id, route, status, ms).
 - `GET /metrics` (Prometheus text, admin token or private network): request counts and latency by route, job queue depth, SSE connections, blob store errors. "Private network" depends on `trust_proxy` being right (§18.2), so a reverse proxy facing the internet should block `/metrics` itself and the scraper should reach the server directly, or send an admin token.
-- Read stats (v0.5, D52): `page_reads (page_id, day, readers, reads)` folded hourly from the per-user records, for "N readers" lines and related pages; per-user read records (`page_readers`) kept 30 days (`0021_read_stats`).
-  - **A read** is a successful open by a signed-in reader with `canRead`: the reader shell `GET /p/:id`, or a full `GET /pages/:id/rendition` (`awiki read`, MCP) not sent with `X-Awiki-Purpose: sync` (KB mounts). Metadata, diffs, `/content`, search, exports, assets and anonymous traffic are not reads.
-  - **One row per page, UTC day and reader**; a read within 30 minutes of that reader's last one is the same read. Days are UTC day numbers.
-  - **Counts**: `GET /pages/:id/reads` (`canRead`): distinct readers and reads over the last 7 and 30 finished UTC days, and all-time reads. A count under 5 is `null`; today is never included. No API names a reader or lists anyone's reads.
+- Read stats (v0.5, D53): `page_reads (page_id, day, readers, reads)` folded hourly from the per-user records, for "N readers" lines and related pages; per-user read records (`page_readers`, with only the last counted read's time) kept 30 days (`0022_read_stats`).
+  - **A read** is a successful open (`200`, or `304` on revalidation) by a signed-in reader with `canRead`: the reader shell `GET /p/:id`, or a full `GET /pages/:id/rendition` (`awiki read`, MCP) not sent with `X-Awiki-Purpose: sync` (KB mounts). Metadata, diffs, `/content`, search, exports, assets, prefetches and anonymous traffic are not reads.
+  - **One row per page, UTC day and reader**; a read within 30 minutes of that reader's last counted one is the same read, even across midnight (it stays on the first day). Days are UTC day numbers.
+  - **Counts**: `GET /pages/:id/reads` (`canRead`, CLI `awiki reads`, #192): distinct readers and reads over the last 7 and 30 finished UTC days, and all-time reads. A window with fewer than 5 readers other than the caller is all `null`, `all_time` shows only with the 30-day window, and every shown number is rounded down to a multiple of 5, so subtracting answers gives no exact count. `through` is the last finished day the hourly fold has written; never today. No API names a reader or lists anyone's reads.

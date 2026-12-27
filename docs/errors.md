@@ -92,3 +92,7 @@ Unexpected server errors are always `internal` with a generic message; stack tra
 - `error.toBody(requestId)` builds the wire body; `toErrorBody(thrown, requestId)` does the same for anything thrown, turning unknown errors into a generic `internal`.
 - The server stamps `X-Request-Id` on every response and passes it to the body.
 - The CLI exits with `error.exitCode` (`ERROR_EXIT[code]`).
+
+## OpenID Connect (D52)
+
+Browser sign-in returns a generic error page without provider details. Missing or expired state, a missing browser binding, a rejected code or invalid claims require a fresh sign-in (400 or 401). A disabled account or disallowed domain returns 403. An account collision returns 409 and requires operator review. Disabled routes return 404. Provider availability failures return 503. In OIDC-only mode the JSON password login and invite acceptance endpoints return `403 forbidden`. Use `awiki login <url>` and complete browser approval.

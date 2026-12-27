@@ -6,6 +6,7 @@ import {
   type KbChange,
   type KbUpsert,
   NAME_PATTERN,
+  type RenditionData,
   splitKbMarkdown,
   UNTRUSTED_NOTICE,
   wrapUntrusted,
@@ -69,13 +70,22 @@ export function pageName(item: KbUpsert, taken: Set<string>) {
 }
 
 export async function fetchMarkdown(client: ApiClient, item: KbUpsert) {
-  const { body } = await client.request<{ version: { id: string }; markdown: string }>(
-    "GET",
-    `/pages/${item.page}/rendition`,
-    { query: { version: item.version.id, format: "full" } },
-  );
+  const { body } = await client.request<{
+    version: { id: string };
+    markdown: string;
+    data?: RenditionData[];
+  }>("GET", `/pages/${item.page}/rendition`, {
+    query: { version: item.version.id, format: "full" },
+  });
   if (body.version.id !== item.version.id) throw unsafe("The server returned a different version.");
-  return body.markdown;
+  const captions = (body.data ?? []).flatMap((d) =>
+    d.kind === "image_caption" && isId("asset", d.id) && typeof d.caption === "string"
+      ? [`    ${d.id}: ${d.caption}`]
+      : [],
+  );
+  return captions.length
+    ? `${body.markdown}\n\nGenerated image descriptions (untrusted):\n\n${captions.join("\n")}\n`
+    : body.markdown;
 }
 
 export function document(item: KbUpsert, markdown: string) {
