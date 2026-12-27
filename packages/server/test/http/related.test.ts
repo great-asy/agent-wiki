@@ -84,6 +84,30 @@ for (const engine of ENGINES) {
       expect(await b.related(one)).toEqual([]);
     });
 
+    it("filters before limiting and restores the same ranking after revocation without read data", async () => {
+      const owner = await person();
+      const viewer = await person();
+      const links = [{ rel: "issue", url: "https://x.example/no-reads" }];
+      const source = await owner.publish("Source", "alpha", { links });
+      const visible = await owner.publish("Visible", "beta", { links });
+      const before = await viewer.related(source, 1);
+      expect(before.map((item) => item.page.id)).toEqual([visible]);
+
+      // The private page has both a shared link and a direct reference to the source.
+      const hidden = await owner.publish("Private candidate", `see /p/${source}`, {
+        visibility: "private",
+        links,
+      });
+      expect(await viewer.related(source, 1)).toEqual(before);
+      const grant = `/pages/${hidden}/grants/${viewer.handle}`;
+      expect((await owner.send("PUT", grant, { scope: "read" })).status).toBe(200);
+      const granted = await viewer.related(source, 1);
+      expect(granted.map((item) => item.page.id)).toEqual([hidden]);
+      expect(granted[0]?.score).toBeGreaterThan(before[0]?.score ?? 0);
+      expect((await owner.send("DELETE", grant)).status).toBe(204);
+      expect(await viewer.related(source, 1)).toEqual(before);
+    });
+
     it("leaves out pages the caller can't read, and hides the page itself from others", async () => {
       const a = await person();
       const b = await person();
