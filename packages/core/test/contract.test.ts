@@ -169,6 +169,8 @@ describe("route contract", () => {
     "GET /access-requests",
     "POST /access-requests/{access_request_id}/approve",
     "POST /access-requests/{access_request_id}/reject",
+    // v0.5 knowledge-base mounts (D50)
+    "GET /changes",
     // §18.6 metrics (#156); outside /api/v1
     "GET /metrics",
   ].sort();
@@ -235,5 +237,63 @@ describe("publish contract", () => {
   it("keeps the live title on update", () => {
     const op = spec.paths["/pages/{page_id}/versions"].post;
     expect(op.description).toContain("live version's title is kept");
+  });
+});
+
+describe("KB change feed contract (D50)", () => {
+  const op = spec.paths["/changes"].get;
+  const response = op.responses["200"];
+  const schemas = spec.components.schemas;
+  const feed = schemas.KbChanges;
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+
+  it("requires sign-in and an unambiguous space or folder scope", () => {
+    expect(op.security).toEqual([{ bearer: [] }, { session: [] }]);
+    expect(op.parameters).toEqual([
+      expect.objectContaining({
+        name: "scope",
+        in: "query",
+        required: true,
+        schema: { oneOf: [ref("SpaceName"), ref("FolderId")] },
+      }),
+      expect.objectContaining({ name: "since", in: "query", schema: ref("KbToken") }),
+      { $ref: "#/components/parameters/Limit" },
+      { $ref: "#/components/parameters/Cursor" },
+    ]);
+    expect(response.headers["Cache-Control"].schema.const).toBe("no-store");
+    expect(response.content["application/json"].schema).toEqual(ref("KbChanges"));
+  });
+
+  it("returns a continuation or a completed checkpoint, never both", () => {
+    expect(feed.required).toEqual(["items", "next_cursor", "checkpoint"]);
+    expect(feed.oneOf).toEqual([
+      {
+        properties: {
+          items: { minItems: 1 },
+          next_cursor: ref("KbToken"),
+          checkpoint: { type: "null" },
+        },
+      },
+      { properties: { next_cursor: { type: "null" }, checkpoint: ref("KbToken") } },
+    ]);
+    expect(schemas.KbToken.minLength).toBe(1);
+    expect(schemas.KbToken.maxLength).toBeLessThanOrEqual(
+      spec.components.parameters.Cursor.schema.maxLength,
+    );
+  });
+
+  it("allows only an id on removal and pins the rendition on upsert", () => {
+    expect(feed.additionalProperties).toBe(false);
+    expect(feed.properties.items.items.oneOf).toEqual([ref("KbUpsert"), ref("KbRemoval")]);
+    expect(schemas.KbRemoval).toEqual({
+      type: "object",
+      additionalProperties: false,
+      required: ["type", "page"],
+      properties: { type: { type: "string", const: "remove" }, page: ref("PageId") },
+    });
+    expect(schemas.KbUpsert.properties.version).toEqual(ref("VersionRef"));
+    expect(schemas.KbUpsert.required).toEqual(
+      expect.arrayContaining(["page", "version", "rendition_revision"]),
+    );
   });
 });
