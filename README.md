@@ -17,7 +17,7 @@ agent ◄── awiki watch / awiki comments ◄───┘
 
 Every page gets a permanent id, immutable versions, anchored comments, four visibility levels and per-page grants, full-text and semantic search, and a Markdown rendition that other agents can read back as context. The CLI is the product: everything a human can do in the browser, an agent can do from the command line with `--json`.
 
-> **Status: early.** v0.1 (publishing, reading, access, spaces, folders and comments), v0.2 (the agent review loop), v0.3 (search, notifications, share links and access requests) and v0.4 (images and files, slides, web apps, comments on any part of a page, PDFs and an MCP server) work; nothing is released on npm yet. What is marked v0.5 below is not there yet. This README describes the product; the full design is in [docs/design/](./docs/design/) (start with the [overview](./docs/design/00-overview.md)), open choices in [docs/DECISIONS.md](./docs/DECISIONS.md). See [Roadmap](#roadmap).
+> **Status: early.** v0.1 through v0.4 work. Knowledge-base mirrors, optional image descriptions, multi-instance hosting, OpenID Connect and webhooks are available from source. Read statistics and co-reading are still in progress. This README describes the product; the full design is in [docs/design/](./docs/design/) (start with the [overview](./docs/design/00-overview.md)), open choices in [docs/DECISIONS.md](./docs/DECISIONS.md). See [Roadmap](#roadmap).
 
 ---
 
@@ -47,7 +47,7 @@ Every page gets a permanent id, immutable versions, anchored comments, four visi
 | **Comment** | Anchored to a text quote, a page element, an image or an area of it, a slide, or the whole page. Threads support replies, resolve/reopen, @mentions, reactions. Anchors survive new versions where possible. |
 | **Handoff** | A comment sent to the agent session that authored the page. The agent picks it up with `awiki watch`, fixes the page, republishes and resolves the comment. |
 | **Visibility** | `private` · `password` · `internal` (any signed-in user) · `public`. Plus per-page grants (`read` / `edit`) to users, and share links that work once by default. |
-| **Space** | A namespace with members, folders (max depth 3) and a default visibility. From v0.5, a space can be mounted as a read-only Markdown knowledge base. |
+| **Space** | A namespace with members, folders (max depth 3) and a default visibility. A space can be mounted as a read-only Markdown knowledge base. |
 | **Rendition** | Every page, whatever its kind, is converted into one Markdown document + extracted data (tables, embedded JSON) + quality checks. Search, related pages and `awiki read` all read the same rendition. For web apps it holds the text the app shows, when the server has Chromium. |
 | **Asset** | Images, video and attachments stored server-side, referenced by same-origin URLs, permissioned with the page. Images over 64 KiB written into the HTML are moved out at publish time. |
 
@@ -149,14 +149,18 @@ The binary is `awiki`. Conventions that hold for every command:
 | --- | --- |
 | `awiki asset put\|ls\|get\|rm` | Manage images and other files that pages use, at `/assets/ast_…`. `publish` uploads large inline images by itself. |
 | `awiki pdf <page> --out out.pdf` | Save a page as a PDF with selectable text, one slide per page for decks. Needs Chromium on the server. `--paper --landscape --version` |
-| `awiki kb mount <space\|folder> <dir>` (v0.5) | Mirror pages you can read into a local Markdown tree for agents to grep. Long pages are split by section; images get captions. |
-| `awiki kb sync` (v0.5) | Refresh mounts incrementally. |
+| `awiki kb mount <space\|folder> <dir>` | Build a local Markdown mirror with an index. Pages over 400 KiB get section files. [Optional captions](docs/deploy/image-captions.md) describe eligible public images. |
+| `awiki kb sync [<dir>] [--watch]` | Fetch changed renditions and remove revoked copies. Omit the directory for all registered mounts. Watch mode polls every 30 seconds. |
+| `awiki kb ls` / `awiki kb unmount <dir>` | List mounts or remove managed files. Keep personal edits outside a mirror. |
 
 ### Setup
 
 | Command | Purpose |
 | --- | --- |
 | `awiki server` | Run the server. |
+| `awiki server verify [--sample <n>]` | Check a restored database and its blobs. |
+| `awiki webhook create <url> --types <list> [--space <name>]` | Register a public HTTPS receiver. Save the signing secret when it appears. [Delivery and retries](docs/design/15-events-and-integrations.md#153-webhooks-v05) |
+| `awiki webhook ls [--space <name>]` / `awiki webhook rm <id>` | List registrations in one scope or remove a receiver. Deployment-wide access requires a deployment admin. |
 | `awiki login <url>` / `awiki logout` / `awiki whoami` | Auth. Agent keys can be issued with `awiki token create --name ci`. |
 | `awiki setup skills` | Install the agent guides (`awiki-publish`, `awiki-review`, `awiki-read`) for Claude Code, Codex and Cursor. Run it again after an update. |
 | `awiki mcp` | Run an MCP server with the same operations as 13 tools, for agents that use tools rather than a shell. |
@@ -185,14 +189,14 @@ The binary is `awiki`. Conventions that hold for every command:
 - **Rendering.** Author content is never injected into the platform's DOM. The reader shell (top bar, TOC, comments, presenter bar) wraps the page in a sandboxed iframe served from a separate content origin. Selection and element anchors cross the boundary through `postMessage`.
 - **Background jobs.** Rendition, indexing, covers, PDFs and pictures of comments run in an in-process queue. The last three use headless Chromium, only when it is installed, and pages get no direct network there. Mermaid diagrams are drawn by the server without a browser.
 - **Realtime.** Server-Sent Events push new versions, new comments and handoffs to open pages. `awiki watch` waits for handoffs with a long request.
-- **Auth.** Local accounts for humans (OIDC comes with v0.5); scoped API tokens for agents and CI. Every version records which identity, machine and session published it.
+- **Auth.** People can sign in with local accounts or [OpenID Connect](docs/deploy/oidc.md). Agents and CI use scoped API tokens. Every version records which identity, machine and session published it.
 
 ## Security model
 
 - **Author content is untrusted.** Pages are served from a separate origin, inside `sandbox` iframes, with a CSP, at an address that holds a signed, short-lived pass. Web apps run in the same sandbox: no cookies, no storage and no access to the wiki's API.
 - **One permission check per action.** `canRead`, `canEdit`, `canManage` are the only functions that decide access; every route, job, search result and export calls them.
 - **Content handed to agents is labelled as data.** `awiki read`, `awiki comments` and `awiki watch` wrap page and comment text so agents treat it as information written by someone else, not as instructions.
-- **Private stays private.** Background flows that move content elsewhere (notifications, link previews, later knowledge-base mirrors) never include private pages, not even their titles, unless the viewer has access.
+- **Private stays private.** Background flows that move content elsewhere (notifications, link previews, webhooks, knowledge-base mirrors) never include private pages, not even their titles, unless the viewer has access.
 
 ## Roadmap
 
@@ -202,7 +206,7 @@ The binary is `awiki`. Conventions that hold for every command:
 | **v0.2 Review loop** (done) | Handoff of a comment thread to the authoring agent and `awiki watch`; live reload and thread refresh over SSE; subscriptions; fuzzy re-anchoring; local `review` server; agent skill pack and `awiki setup skills`. |
 | **v0.3 Find** (done) | Keyword search in titles and text, Chinese included; optional semantic search; related pages; links from pages to issues and pull requests; notifications; a session hook for agents; share links and access requests, from the CLI and the browser. |
 | **v0.4 Rich pages** (done) | Images and other files with their own addresses; decks with a presenter bar, full screen, an overview and a speaker's window with notes; built web apps, where only changed files are uploaded; Mermaid diagrams; comments on an element, an image or an area of it, or a slide, with pictures of them for agents; PDFs; covers in the page list and link previews; MCP server. PDFs, pictures of comments, covers and the text of web apps need Chromium on the server. |
-| **v0.5 Knowledge base** | `kb mount` / `kb sync`; several instances on Postgres + S3; OIDC; webhooks. |
+| **v0.5 Knowledge base** (in progress) | Local mirrors and incremental sync, optional captions, PostgreSQL + S3 replicas, OIDC, signed webhooks and read statistics. [Acceptance results](docs/acceptance.md#v05-acceptance-knowledge-base-and-scale) |
 | **Later** | Bilingual pages, suggestion mode, forks and merges, embedded data store for web apps, whiteboards, block-level collaborative docs. |
 
 ## Non-goals
