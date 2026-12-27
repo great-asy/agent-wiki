@@ -41,6 +41,7 @@ describe("migration files", () => {
 
 /** Minimal portable fixtures: one user, their personal space, one page with v1. */
 const T = 1_766_000_000_000; // ms timestamps must not fit in 32 bits
+const TDAY = Math.floor(T / 86_400_000); // T's UTC day number (D54)
 const SEED = [
   `INSERT INTO users (id, handle, display_name, role, created_at) VALUES ('usr_alice0000000', 'alice', 'Alice', 'member', ${T})`,
   `INSERT INTO spaces (id, name, title, kind, owner_id, created_at) VALUES ('sp_alice00000000', 'alice', 'Alice', 'personal', 'usr_alice0000000', ${T})`,
@@ -69,6 +70,14 @@ const REJECTED: Record<string, string> = {
   "KB checkpoint expires before creation": `INSERT INTO kb_checkpoints (checkpoint_hash, user_id, credential_id, scope, manifest, created_at, expires_at) VALUES ('hash', 'usr_alice0000000', 'tk_example', 'alice', '{}', ${T}, ${T - 1})`,
   "webhook pending sequence behind the cursor": `INSERT INTO webhooks (id, creator_id, url, types, created_at, cursor_seq, pending_seq, next_attempt_at) VALUES ('wh_bad', 'usr_alice0000000', 'https://example.org', '[]', ${T}, 5, 4, ${T})`,
   "webhook lease without an expiry": `INSERT INTO webhooks (id, creator_id, url, types, created_at, cursor_seq, lease_id, next_attempt_at) VALUES ('wh_lease', 'usr_alice0000000', 'https://example.org', '[]', ${T}, 0, 'lease', ${T})`,
+  "read record for a missing page (D54)": `INSERT INTO page_readers (page_id, day, user_id) VALUES ('pg_nopage0000000', ${TDAY}, 'usr_alice0000000')`,
+  "read record for a missing user (D54)": `INSERT INTO page_readers (page_id, day, user_id) VALUES ('pg_page00000000', ${TDAY}, 'usr_nobody000000')`,
+  "read record on a negative day (D54)": `INSERT INTO page_readers (page_id, day, user_id) VALUES ('pg_page00000000', -1, 'usr_alice0000000')`,
+  // One read per person per page per UTC day: a second row for the same day is refused.
+  "two read records for one person, page and day (D54)": `INSERT INTO page_readers (page_id, day, user_id) VALUES ('pg_page00000000', ${TDAY}, 'usr_alice0000000'), ('pg_page00000000', ${TDAY}, 'usr_alice0000000')`,
+  "daily reads on a negative day (D54)": `INSERT INTO page_reads (page_id, day, readers) VALUES ('pg_page00000000', -1, 1)`,
+  "daily reads with no reader (D54)": `INSERT INTO page_reads (page_id, day, readers) VALUES ('pg_page00000000', ${TDAY}, 0)`,
+  "daily reads for a missing page (D54)": `INSERT INTO page_reads (page_id, day, readers) VALUES ('pg_nopage0000000', ${TDAY}, 1)`,
   "version number reused (I1)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_dupdupdupdup', 'pg_page00000000', 1, 'html', 'Q4', '${"a".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "version body not in blobs (I3)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_noblobnoblob', 'pg_page00000000', 2, 'html', 'Q4', '${"b".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "password page without hash (I4)": `INSERT INTO pages (id, space_id, slug, title, kind, owner_id, visibility, created_at, updated_at) VALUES ('pg_pw0000000000', 'sp_alice00000000', 'pw', 'Pw', 'html', 'usr_alice0000000', 'password', ${T}, ${T})`,

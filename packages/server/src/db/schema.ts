@@ -270,6 +270,29 @@ export interface KbCheckpointsTable {
   expires_at: number;
 }
 
+/**
+ * Who read a page on a UTC day (0023, D54): deleted once `day` is before
+ * today − 31 (the 30-day window plus the fold's lag, §18.4), never returned by
+ * the API. `day` is the UTC day number, `floor(ms / 86_400_000)`. One row per
+ * page, day and person: a person counts at most once per page per UTC day.
+ */
+export interface PageReadersTable {
+  page_id: string;
+  day: number;
+  user_id: string;
+}
+
+/**
+ * Daily read counts per page (0023, D54), folded from `page_readers`. Names
+ * nobody. `readers` is also the day's reads (one per person per day). Deleted
+ * on the same day as `page_readers` rows (§18.4).
+ */
+export interface PageReadsTable {
+  page_id: string;
+  day: number;
+  readers: number;
+}
+
 /** PDFs and covers made from a version (0018, D47). */
 export interface VersionExportsTable {
   version_id: string;
@@ -470,6 +493,8 @@ export interface Database {
   version_exports: VersionExportsTable;
   rendition_captions: RenditionCaptionsTable;
   kb_checkpoints: KbCheckpointsTable;
+  page_readers: PageReadersTable;
+  page_reads: PageReadsTable;
   grants: GrantsTable;
   folders: FoldersTable;
   folder_items: FolderItemsTable;
@@ -728,6 +753,8 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "created_at",
     "expires_at",
   ],
+  page_readers: ["page_id", "day", "user_id"],
+  page_reads: ["page_id", "day", "readers"],
   version_exports: ["version_id", "kind", "sha256", "size", "mime", "created_at"],
   webhooks: [
     "id",

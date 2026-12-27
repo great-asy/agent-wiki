@@ -1989,6 +1989,13 @@ paths:
         - name: format
           in: query
           schema: { type: string, enum: [full, data, checks], default: full }
+        - name: X-Awiki-Purpose
+          in: header
+          description: |
+            `sync` for a knowledge-base mount fetching pages in bulk (§13.5): served the same,
+            but not counted as a read (D54). `read`, the default, is a person or their agent
+            reading the page.
+          schema: { type: string, enum: [read, sync], default: read }
       responses:
         "200":
           description: The rendition. With `format=data` or `checks`, `markdown` is `""`.
@@ -2816,8 +2823,8 @@ paths:
       description: |
         `canRead` on the page. Other pages the caller can read, best first, each with the
         reasons: links between the two, the same outside link, shared uncommon words, a shared
-        folder (only one the caller can see), the same owner or space. Same owner or space alone
-        doesn't list a page. CLI `awiki related <page>`.
+        folder (only one the caller can see), co-reading (v0.5, D54), the same owner or space.
+        Same owner or space alone doesn't list a page. CLI `awiki related <page>`.
       parameters:
         - $ref: "#/components/parameters/PageIdPath"
         - name: limit
@@ -2834,6 +2841,82 @@ paths:
                 required: [items]
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/RelatedPage" } }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  # ───────────────────────────── read stats (D54) ─────────────────────────────
+  /pages/{page_id}/reads:
+    get:
+      tags: [pages]
+      operationId: pageReads
+      summary: How many people read this page
+      description: |
+        Signed-in callers with `canRead` on the page; tokens need `read` (D54). Answers `404`
+        for a page the caller can't read, like every page route.
+
+        A read is a successful open (`200`, or `304` when a cached copy is revalidated) of a
+        page by a signed-in person: the reader shell (`GET /p/:id`) or a full rendition
+        (`GET /pages/:id/rendition` without `format=data|checks` and without
+        `X-Awiki-Purpose: sync`). A person counts at most once per page per UTC day: opening
+        it again the same day adds nothing, and coming back on a different UTC day adds one
+        more. Anonymous traffic, metadata, search, raw content, exports, prefetches and
+        knowledge-base sync are not reads (§18.6).
+
+        Each window has `readers`, the different people who read the page in it, each counted
+        once however many days they came back, and `reads`, its reader-days: one for each
+        person on each UTC day they read it. Someone who read on 3 days of the window is 1
+        reader and 3 reads. There is no all-time count.
+
+        Counts cover finished UTC days only, up to and including `through`, the last day the
+        hourly fold has written; it is never today. Every caller gets the same answer, whether
+        or not they read the page. A window is shown only when at least 6 different people
+        read the page in it, everyone counted; otherwise all its fields are `null`. Every shown
+        number counts everyone, the caller included, rounded down to a multiple of 5. These
+        are coarse counts, not a privacy
+        guarantee: a caller who reads the page on purpose to move the numbers, or several
+        callers together, can still learn whether someone read it on a given day (D54, "What
+        remains"). Nothing here, or anywhere in the API, names a reader, gives a time, or lists
+        anyone's reads, the caller's own included.
+
+        CLI `awiki reads <page> --json` (#192).
+      security:
+        - bearer: []
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/PageIdPath"
+      responses:
+        "200":
+          description: Read counts.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PageReads" }
+              examples:
+                busy:
+                  summary: A page read by a team
+                  value:
+                    page: pg_7f3k2m9qx0ab
+                    through: "2026-12-26"
+                    last_7_days: { readers: 10, reads: 25 }
+                    last_30_days: { readers: 15, reads: 60 }
+                recent:
+                  summary: 6 to 9 readers this month, some on several days; fewer than 6 this week
+                  value:
+                    page: pg_cccccccccccc
+                    through: "2026-12-26"
+                    last_7_days: { readers: null, reads: null }
+                    last_30_days: { readers: 5, reads: 10 }
+                quiet:
+                  summary: A page shared with two people
+                  value:
+                    page: pg_bbbbbbbbbbbb
+                    through: "2026-12-26"
+                    last_7_days: { readers: null, reads: null }
+                    last_30_days: { readers: null, reads: null }
         "400": { $ref: "#/components/responses/InvalidArgument" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -4916,12 +4999,91 @@ components:
             properties:
               type:
                 type: string
-                enum: [links_to, linked_from, shared_link, content, terms, folder, owner, space]
+                enum:
+                  [
+                    links_to,
+                    linked_from,
+                    shared_link,
+                    content,
+                    terms,
+                    folder,
+                    co_read,
+                    owner,
+                    space,
+                  ]
+                description: |
+                  `co_read` (v0.5, D54, amends D39): at least 6 different people, the caller
+                  counted like anyone, each read both pages on finished UTC days (never today)
+                  at most 6 days apart (a 7-day window), within the 30 days read records are
+                  kept. The same for every caller. It never says who or how many.
               detail:
                 type: string
                 description: |
                   The words, folder, URL, owner or space behind it. Written by people:
-                  untrusted for agents.
+                  untrusted for agents. For `co_read` the fixed text
+                  `read together within 7 days` from the server, never a name or a count.
+            if:
+              required: [type]
+              properties: { type: { const: co_read } }
+            then:
+              properties:
+                detail: { const: read together within 7 days }
+    # ── read stats (§18.6, D54) ──
+    ReadCount:
+      description: |
+        A shown count, rounded down to a multiple of 5 (5 means 5 to 9). Coarse, not exact:
+        see D54 for what a caller who adds reads of their own can still learn.
+      type: integer
+      minimum: 5
+      multipleOf: 5
+    ReadWindow:
+      description: |
+        Shown whole or not at all: both counts when at least 6 different people read the page
+        in the window, everyone counted, otherwise both `null`. Never one without the other,
+        and the same for every caller.
+      oneOf:
+        - type: object
+          title: shown
+          additionalProperties: false
+          required: [readers, reads]
+          properties:
+            readers:
+              description: |
+                Different people who read the page in the window, the caller included. Each
+                person counts once, however many days of the window they read it on.
+              $ref: "#/components/schemas/ReadCount"
+            reads:
+              description: |
+                Reader-days in the window: one for each person on each UTC day they read the
+                page. Repeat visits on the same day add nothing; a repeat visit on a different
+                day adds one. Never less than `readers` underneath (both are rounded down).
+              $ref: "#/components/schemas/ReadCount"
+        - type: object
+          title: hidden
+          additionalProperties: false
+          required: [readers, reads]
+          properties:
+            readers: { type: "null" }
+            reads: { type: "null" }
+    PageReads:
+      type: object
+      additionalProperties: false
+      required: [page, through, last_7_days, last_30_days]
+      properties:
+        page: { $ref: "#/components/schemas/PageId" }
+        through:
+          type: string
+          format: date
+          description: |
+            The last UTC day counted (`YYYY-MM-DD`): the last finished day the hourly fold has
+            written, normally yesterday. Never today. The only date in the answer; no field
+            gives a time.
+        last_7_days:
+          description: The 7 UTC days ending with `through`.
+          $ref: "#/components/schemas/ReadWindow"
+        last_30_days:
+          description: The 30 UTC days ending with `through`.
+          $ref: "#/components/schemas/ReadWindow"
     Page:
       type: object
       required:

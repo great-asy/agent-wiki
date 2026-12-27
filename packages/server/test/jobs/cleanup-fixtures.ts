@@ -269,6 +269,22 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
           created_at: now,
         })
         .execute();
+      // Read stats (D54): the other user read it, and the linker, on the same day.
+      const day = Math.floor(now / DAY);
+      await q
+        .insertInto("page_readers")
+        .values([
+          { page_id: page.id, day, user_id: otherId },
+          { page_id: linker.page.id, day, user_id: otherId },
+        ])
+        .execute();
+      await q
+        .insertInto("page_reads")
+        .values([
+          { page_id: page.id, day, readers: 1 },
+          { page_id: linker.page.id, day, readers: 1 },
+        ])
+        .execute();
     },
     clock,
   );
@@ -307,6 +323,8 @@ export async function rowsOf(db: Db, pageId: string, versionId: string) {
     page_refs_from: await count(db, "page_refs", "page_id", pageId),
     page_refs_to: await count(db, "page_refs", "target_id", pageId),
     page_links: await count(db, "page_links", "page_id", pageId),
+    page_readers: await count(db, "page_readers", "page_id", pageId),
+    page_reads: await count(db, "page_reads", "page_id", pageId),
   };
 }
 

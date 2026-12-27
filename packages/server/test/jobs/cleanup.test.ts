@@ -62,6 +62,10 @@ for (const engine of ENGINES) {
       expect(await count(db, "pages", "id", linker.id)).toBe(1);
       expect(await count(db, "versions", "page_id", linker.id)).toBe(1);
       expect(await blobCount(db)).toBe(blobs);
+      // Its readers' rows for other pages stay (D54): purge forgets this page only.
+      expect(await count(db, "page_readers", "page_id", linker.id)).toBe(1);
+      expect(await count(db, "page_reads", "page_id", linker.id)).toBe(1);
+      expect(await count(db, "page_readers", "user_id", other.id)).toBe(1);
     });
 
     it("covers every table that names a page", async () => {
@@ -102,10 +106,16 @@ for (const engine of ENGINES) {
       t.clock.advance(RETENTION.deletedPagesMs - 2 * DAY);
       await softDelete(db, t.clock, recent.page.id);
 
+      // Read stats age out by their day whatever the page's state, past the
+      // 31 days this test spans (cleanup-reads.test.ts); the rest must stay.
+      const kept = async (pageId: string, versionId: string) => {
+        const { page_readers: _r, page_reads: _d, ...rest } = await rowsOf(db, pageId, versionId);
+        return rest;
+      };
       const snapshot = async () => ({
-        live: await rowsOf(db, live.page.id, live.version.id),
-        restored: await rowsOf(db, restored.page.id, restored.version.id),
-        recent: await rowsOf(db, recent.page.id, recent.version.id),
+        live: await kept(live.page.id, live.version.id),
+        restored: await kept(restored.page.id, restored.version.id),
+        recent: await kept(recent.page.id, recent.version.id),
       });
       const before = await snapshot();
       const blobs = await blobCount(db);

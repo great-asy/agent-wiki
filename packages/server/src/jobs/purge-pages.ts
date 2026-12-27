@@ -152,6 +152,10 @@ async function purgePages(tx: Ctx, ids: string[]): Promise<PurgeCounts> {
     .execute();
   await q.deleteFrom("page_links").where("page_id", "in", ids).execute();
 
+  // Read stats (D54): who read it and the daily counts go with the page.
+  await q.deleteFrom("page_readers").where("page_id", "in", ids).execute();
+  await q.deleteFrom("page_reads").where("page_id", "in", ids).execute();
+
   // Review: handoffs name threads and versions; reactions name comments.
   await q.deleteFrom("handoffs").where("page_id", "in", ids).execute();
   await q.deleteFrom("reactions").where("comment_id", "in", commentIds).execute();

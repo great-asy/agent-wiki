@@ -174,6 +174,8 @@ describe("route contract", () => {
     "POST /access-requests/{access_request_id}/reject",
     // v0.5 knowledge-base mounts (D50)
     "GET /changes",
+    // v0.5 read stats (D54)
+    "GET /pages/{page_id}/reads",
     // §18.6 metrics (#156); outside /api/v1
     "GET /metrics",
   ].sort();
@@ -335,5 +337,178 @@ describe("image caption contract (D51)", () => {
     expect(pattern.test(caption.examples[0].caption)).toBe(true);
     expect(pattern.test("")).toBe(false);
     expect(pattern.test("line one\nline two")).toBe(false);
+  });
+});
+
+describe("read stats contract (D54)", () => {
+  const op = spec.paths["/pages/{page_id}/reads"].get;
+  const schemas = spec.components.schemas;
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+  const json = op.responses["200"].content["application/json"];
+  const [shown, hidden] = schemas.ReadWindow.oneOf;
+  type Counts = Record<string, number | null>;
+  type Answer = Record<"last_7_days" | "last_30_days", Counts>;
+  const examples = Object.values(json.examples).map((e) => (e as { value: Answer }).value);
+
+  /** Every object schema reachable from PageReads, with $refs followed. */
+  function objectsIn(s: Record<string, unknown>, out = new Set<Record<string, unknown>>()) {
+    const r = s.$ref as string | undefined;
+    if (r) return objectsIn(schemas[r.split("/").at(-1) as string], out);
+    if (s.properties) out.add(s);
+    const props = (s.properties ?? {}) as Record<string, Record<string, unknown>>;
+    for (const v of Object.values(props)) objectsIn(v, out);
+    for (const v of (s.oneOf ?? []) as Record<string, unknown>[]) objectsIn(v, out);
+    return out;
+  }
+  const flat = (t: string) => t.replace(/\s+/g, " ");
+
+  it("needs sign-in and canRead, names the CLI command, and never names a reader", () => {
+    expect(op.security).toEqual([{ bearer: [] }, { session: [] }]);
+    expect(op.parameters).toEqual([{ $ref: "#/components/parameters/PageIdPath" }]);
+    expect(op.description).toContain("`canRead`");
+    expect(op.description).toContain("CLI `awiki reads <page> --json` (#192)");
+    expect(op.responses["404"]).toEqual({ $ref: "#/components/responses/NotFound" });
+    expect(json.schema).toEqual(ref("PageReads"));
+    // No field of the stats can carry a person.
+    const shapes = [...objectsIn(ref("PageReads"))];
+    expect(shapes.length).toBe(3); // PageReads, shown and hidden window
+    for (const s of shapes) {
+      expect(s.additionalProperties).toBe(false);
+      for (const k of Object.keys(s.properties as object))
+        expect(k).not.toMatch(/user|handle|actor|who/);
+    }
+  });
+
+  it("gives no time: `through` is the only date, and no field is a timestamp", () => {
+    const shapes = [...objectsIn(ref("PageReads"))];
+    const fields = shapes.flatMap((s) =>
+      Object.entries(s.properties as Record<string, { format?: string }>),
+    );
+    expect(fields.filter(([, f]) => f.format).map(([k, f]) => [k, f.format])).toEqual([
+      ["through", "date"],
+    ]);
+    for (const [k] of fields) expect(k).not.toMatch(/_at$|timestamp|hour|minute|last_read|first/);
+    const p = schemas.PageReads.properties;
+    expect(p.through.description).toContain("Never today");
+    expect(flat(p.through.description)).toContain("the last finished day the hourly fold has");
+    for (const ex of Object.values(json.examples) as { value: Record<string, unknown> }[])
+      expect(ex.value.through).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("shows a window whole or not at all: readers null means reads null", () => {
+    expect(schemas.ReadWindow.oneOf).toHaveLength(2);
+    expect(shown.properties.readers.$ref).toBe(ref("ReadCount").$ref);
+    expect(shown.properties.reads.$ref).toBe(ref("ReadCount").$ref);
+    expect(hidden.properties).toEqual({ readers: { type: "null" }, reads: { type: "null" } });
+    for (const s of [shown, hidden]) expect(s.required).toEqual(["readers", "reads"]);
+    expect(flat(schemas.ReadWindow.description)).toContain("at least 6 different people");
+    expect(flat(op.description)).toContain("at least 6 different people");
+    // The threshold doesn't depend on the caller: comparing answers pins nothing.
+    expect(flat(schemas.ReadWindow.description)).toContain("the same for every caller");
+    expect(flat(op.description)).toContain("Every caller gets the same answer");
+    for (const t of [op.description, schemas.ReadWindow.description])
+      expect(flat(t)).not.toContain("other than the caller");
+    for (const ex of examples)
+      for (const w of [ex.last_7_days, ex.last_30_days]) {
+        expect(w.readers === null).toBe(w.reads === null);
+      }
+    // The quiet example is a page shared with two people: nothing shows at all.
+    expect(json.examples.quiet.value).toMatchObject({
+      last_7_days: { readers: null, reads: null },
+      last_30_days: { readers: null, reads: null },
+    });
+  });
+
+  it("counts one read per person per UTC day: reads are reader-days, readers are distinct", () => {
+    const d = flat(op.description);
+    expect(d).toContain("at most once per page per UTC day");
+    expect(d).toContain("coming back on a different UTC day adds one more");
+    expect(d).toContain("1 reader and 3 reads");
+    expect(flat(shown.properties.reads.description)).toContain("Reader-days in the window");
+    expect(flat(shown.properties.reads.description)).toContain(
+      "a repeat visit on a different day adds one",
+    );
+    expect(flat(shown.properties.readers.description)).toContain("Each person counts once");
+    // The 30-minute rule and its stored time are gone (D54, decided).
+    for (const t of [d, flat(shown.properties.reads.description)])
+      expect(t).not.toMatch(/30 minutes|last counted read|across midnight/);
+    // Underneath, reads >= readers; rounding down keeps that order in the examples.
+    for (const ex of examples)
+      for (const w of [ex.last_7_days, ex.last_30_days])
+        if (w.reads !== null) expect(w.reads).toBeGreaterThanOrEqual(w.readers as number);
+  });
+
+  it("has no all-time count: nothing that only goes up (D54, decided)", () => {
+    expect(Object.keys(schemas.PageReads.properties)).toEqual([
+      "page",
+      "through",
+      "last_7_days",
+      "last_30_days",
+    ]);
+    expect(flat(op.description)).toContain("There is no all-time count");
+    for (const ex of Object.values(json.examples) as { value: Record<string, unknown> }[])
+      expect(ex.value).not.toHaveProperty("all_time");
+  });
+
+  it("rounds every shown number down to a multiple of 5, and doesn't overclaim", () => {
+    expect(schemas.ReadCount).toMatchObject({ type: "integer", minimum: 5, multipleOf: 5 });
+    // Rounding doesn't stop a caller who injects reads; the text must say so (D54).
+    expect(flat(op.description)).toContain("not a privacy guarantee");
+    expect(flat(op.description)).toContain('"What remains"');
+    expect(flat(schemas.ReadCount.description)).not.toMatch(/never differ|no exact/);
+    expect(flat(op.description)).not.toMatch(/gives the exact number|no exact count/);
+    const shownNumbers = examples.flatMap((ex) =>
+      [ex.last_7_days, ex.last_30_days].flatMap((w) => Object.values(w)),
+    );
+    expect(shownNumbers.some((n) => n !== null)).toBe(true);
+    // So any difference of two shown numbers (two windows, or two days) is a whole step.
+    for (const n of shownNumbers) if (n !== null) expect(n % 5).toBe(0);
+  });
+
+  it("hides the smaller windows first, so no shown window minus another gives a hidden one", () => {
+    const p = schemas.PageReads.properties;
+    expect(schemas.PageReads.required).toEqual(["page", "through", "last_7_days", "last_30_days"]);
+    expect(p.last_7_days.description).toContain("7 UTC days");
+    expect(p.last_30_days.description).toContain("30 UTC days");
+    // Windows nest (7 ⊂ 30), and the shown ones are always the larger ones.
+    for (const ex of examples) {
+      if (ex.last_30_days.readers === null) expect(ex.last_7_days.readers).toBeNull();
+      if (ex.last_7_days.reads !== null && ex.last_30_days.reads !== null) {
+        expect(ex.last_30_days.reads).toBeGreaterThanOrEqual(ex.last_7_days.reads);
+        expect(ex.last_30_days.readers as number).toBeGreaterThanOrEqual(
+          ex.last_7_days.readers as number,
+        );
+      }
+    }
+  });
+
+  it("lets a mount fetch renditions without counting as reads", () => {
+    const params = spec.paths["/pages/{page_id}/rendition"].get.parameters;
+    expect(params).toContainEqual(
+      expect.objectContaining({
+        name: "X-Awiki-Purpose",
+        in: "header",
+        schema: { type: "string", enum: ["read", "sync"], default: "read" },
+      }),
+    );
+  });
+
+  it("adds co-reading to related pages with a 7-day window and no names or counts", () => {
+    const items = schemas.RelatedPage.properties.reasons.items;
+    const item = items.properties;
+    expect(item.type.enum).toContain("co_read");
+    const why = flat(item.type.description);
+    expect(why).toContain("amends D39");
+    expect(why).toContain("at least 6 different people, the caller counted like anyone");
+    expect(why).toContain("The same for every caller");
+    expect(why).toContain("finished UTC days (never today)");
+    expect(why).toContain("at most 6 days apart (a 7-day window)");
+    expect(why).toContain("within the 30 days");
+    expect(item.detail.description).toContain("never a name or a count");
+    // The detail is pinned: one fixed text for every co_read reason.
+    expect(items.if).toEqual({ required: ["type"], properties: { type: { const: "co_read" } } });
+    expect(items.then).toEqual({
+      properties: { detail: { const: "read together within 7 days" } },
+    });
   });
 });

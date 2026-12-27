@@ -12,6 +12,7 @@ import { RENDER_JOB, type RenderDeps, renderHandler } from "./render.js";
 import type { JobHandlers } from "./worker.js";
 
 export * from "./cleanup.js";
+export { READ_STATS_KEEP_DAYS, readStatsCutoff } from "./cleanup-reads.js";
 export * from "./export.js";
 export * from "./queue.js";
 export * from "./render.js";
