@@ -171,6 +171,8 @@ describe("route contract", () => {
     "POST /access-requests/{access_request_id}/reject",
     // v0.5 knowledge-base mounts (D50)
     "GET /changes",
+    // v0.5 read stats (D51)
+    "GET /pages/{page_id}/reads",
     // §18.6 metrics (#156); outside /api/v1
     "GET /metrics",
   ].sort();
@@ -295,5 +297,72 @@ describe("KB change feed contract (D50)", () => {
     expect(schemas.KbUpsert.required).toEqual(
       expect.arrayContaining(["page", "version", "rendition_revision"]),
     );
+  });
+});
+
+describe("read stats contract (D51)", () => {
+  const op = spec.paths["/pages/{page_id}/reads"].get;
+  const schemas = spec.components.schemas;
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+  const json = op.responses["200"].content["application/json"];
+
+  it("needs sign-in and canRead, and never names a reader", () => {
+    expect(op.security).toEqual([{ bearer: [] }, { session: [] }]);
+    expect(op.parameters).toEqual([{ $ref: "#/components/parameters/PageIdPath" }]);
+    expect(op.description).toContain("`canRead`");
+    expect(op.responses["404"]).toEqual({ $ref: "#/components/responses/NotFound" });
+    expect(json.schema).toEqual(ref("PageReads"));
+    // No field of the stats can carry a person.
+    const shapes = [schemas.PageReads, schemas.ReadWindow, schemas.PageReads.properties.all_time];
+    for (const s of shapes) {
+      expect(s.additionalProperties).toBe(false);
+      for (const k of Object.keys(s.properties)) expect(k).not.toMatch(/user|handle|actor|who/);
+    }
+  });
+
+  it("hides counts under 5 and covers finished UTC days, 7 and 30 of them", () => {
+    expect(schemas.ReadCount.oneOf).toEqual([{ type: "integer", minimum: 5 }, { type: "null" }]);
+    const p = schemas.PageReads.properties;
+    expect(schemas.PageReads.required).toEqual([
+      "page",
+      "through",
+      "last_7_days",
+      "last_30_days",
+      "all_time",
+    ]);
+    expect(p.through).toMatchObject({ type: "string", format: "date" });
+    expect(p.through.description).toContain("Never today");
+    expect(p.last_7_days.description).toContain("7 UTC days");
+    expect(p.last_30_days.description).toContain("30 UTC days");
+    expect(schemas.ReadWindow.properties.readers.$ref).toBe(ref("ReadCount").$ref);
+    expect(schemas.ReadWindow.properties.reads.$ref).toBe(ref("ReadCount").$ref);
+    // People are told apart for 30 days only (per-user rows' retention, §18.4).
+    expect(Object.keys(p.all_time.properties)).toEqual(["reads"]);
+    type Counts = Record<string, number | null>;
+    for (const ex of Object.values(json.examples) as { value: Record<string, Counts> }[]) {
+      for (const w of [ex.value.last_7_days, ex.value.last_30_days, ex.value.all_time]) {
+        for (const n of Object.values(w ?? {})) if (n !== null) expect(n).toBeGreaterThanOrEqual(5);
+      }
+    }
+  });
+
+  it("lets a mount fetch renditions without counting as reads", () => {
+    const params = spec.paths["/pages/{page_id}/rendition"].get.parameters;
+    expect(params).toContainEqual(
+      expect.objectContaining({
+        name: "X-Awiki-Purpose",
+        in: "header",
+        schema: { type: "string", enum: ["read", "sync"], default: "read" },
+      }),
+    );
+  });
+
+  it("adds co-reading to related pages with a 7-day window and no names or counts", () => {
+    const item = schemas.RelatedPage.properties.reasons.items.properties;
+    expect(item.type.enum).toContain("co_read");
+    expect(item.type.description).toContain("at least 3 people other than the caller");
+    expect(item.type.description).toContain("at most 6 days apart (a 7-day window)");
+    expect(item.type.description).toContain("within the 30 days");
+    expect(item.detail.description).toContain("never a name or a count");
   });
 });

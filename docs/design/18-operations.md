@@ -80,6 +80,8 @@ awiki server verify --database-url "$DATABASE_URL" --blobs "s3://bucket/blobs?en
 | Soft-deleted pages | 30 days, then purged (rows; blobs stay until GC) |
 | Idempotency keys | 7 days (D4) |
 | KB checkpoints (v0.5, D50) | Up to 7 days. An expired or evicted checkpoint requires a new enumeration (§13.5) |
+| Per-person read records, `page_readers` (v0.5, D51) | Their UTC day and the 30 days after it, then deleted; a purged page's rows go with it |
+| Daily read counts, `page_reads` (v0.5, D51) | As long as the page; a purged page's rows go with it |
 | App file uploads (who sent which file) | 7 days; a file no page has by then must be sent again (blobs stay until GC) |
 | Passes | Not stored (stateless) |
 | Handoffs | Finished ones 90 days; a purged page's handoffs are deleted with it |
@@ -89,7 +91,7 @@ awiki server verify --database-url "$DATABASE_URL" --blobs "s3://bucket/blobs?en
 
 The hourly `cleanup` job (§4.5, `packages/server/src/jobs/cleanup.ts`) applies this table. Each hour has its own job key (`cleanup:2026-12-25T10`, UTC), since a `done` key is never run again; every instance schedules the current hour and the unique key makes that harmless. It runs idempotency keys, handoffs, events, sessions and jobs first and soft-deleted pages last, each in short batches, one transaction per batch. An abort (timeout, lost lease, shutdown) is checked before each batch and again before it commits, so the batch in flight rolls back. A handoff's 90 days count from its last update when `done` or `failed`, and from `expires_at` when expired (whether or not it has been marked `expired`). Events are taken oldest first by `seq` (`created_at` has no index), so an event behind a newer one waits for it; dropped events are logged as soon as that step ends.
 
-Purging a page deletes the rows that name the page, its versions or its comments (versions, renditions, comments, reactions, handoffs, grants, subscriptions, folder items, aliases, search rows, links to it); blobs stay. Events about a purged page are not deleted with it; they keep their own 90 days. Pages are picked inside the batch's transaction, on Postgres with `FOR UPDATE SKIP LOCKED`, so a restore that is in flight wins and one that comes after waits for the purge. If a batch fails, its pages are retried one by one; a page that still fails is skipped for the rest of the run and logged with a count and an error code only (never its id or title), so one page that can't be deleted never blocks the others.
+Purging a page deletes the rows that name the page, its versions or its comments (versions, renditions, comments, reactions, handoffs, grants, subscriptions, folder items, aliases, search rows, links to it, read records and counts); blobs stay. Events about a purged page are not deleted with it; they keep their own 90 days. Pages are picked inside the batch's transaction, on Postgres with `FOR UPDATE SKIP LOCKED`, so a restore that is in flight wins and one that comes after waits for the purge. If a batch fails, its pages are retried one by one; a page that still fails is skipped for the rest of the run and logged with a count and an error code only (never its id or title), so one page that can't be deleted never blocks the others.
 
 ## 18.5 Migrations and upgrades
 
@@ -99,4 +101,7 @@ Purging a page deletes the rows that name the page, its versions or its comments
 
 - Structured JSON logs (one line per request: request id, actor id, route, status, ms).
 - `GET /metrics` (Prometheus text, admin token or private network): request counts and latency by route, job queue depth, SSE connections, blob store errors. "Private network" depends on `trust_proxy` being right (§18.2), so a reverse proxy facing the internet should block `/metrics` itself and the scraper should reach the server directly, or send an admin token.
-- Read stats (v0.5): `page_reads (page_id, day, readers, reads)` aggregated hourly from access logs, for "N readers" lines and related pages; per-user read records kept 30 days.
+- Read stats (v0.5, D51): `page_reads (page_id, day, readers, reads)` folded hourly from the per-user records, for "N readers" lines and related pages; per-user read records (`page_readers`) kept 30 days (`0020_read_stats`).
+  - **A read** is a successful open by a signed-in reader with `canRead`: the reader shell `GET /p/:id`, or a full `GET /pages/:id/rendition` (`awiki read`, MCP) not sent with `X-Awiki-Purpose: sync` (KB mounts). Metadata, diffs, `/content`, search, exports, assets and anonymous traffic are not reads.
+  - **One row per page, UTC day and reader**; a read within 30 minutes of that reader's last one is the same read. Days are UTC day numbers.
+  - **Counts**: `GET /pages/:id/reads` (`canRead`): distinct readers and reads over the last 7 and 30 finished UTC days, and all-time reads. A count under 5 is `null`; today is never included. No API names a reader or lists anyone's reads.

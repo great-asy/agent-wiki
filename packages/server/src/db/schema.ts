@@ -242,6 +242,27 @@ export interface KbCheckpointsTable {
   expires_at: number;
 }
 
+/**
+ * Who read a page on a UTC day (0020, D51): kept 30 days, never returned by
+ * the API. `day` is the UTC day number, `floor(ms / 86_400_000)`.
+ */
+export interface PageReadersTable {
+  page_id: string;
+  day: number;
+  user_id: string;
+  reads: number;
+  first_at: number;
+  last_at: number;
+}
+
+/** Daily read counts per page (0020, D51), folded from `page_readers`. Names nobody. */
+export interface PageReadsTable {
+  page_id: string;
+  day: number;
+  readers: number;
+  reads: number;
+}
+
 /** PDFs and covers made from a version (0018, D47). */
 export interface VersionExportsTable {
   version_id: string;
@@ -422,6 +443,8 @@ export interface Database {
   blob_uploads: BlobUploadsTable;
   version_exports: VersionExportsTable;
   kb_checkpoints: KbCheckpointsTable;
+  page_readers: PageReadersTable;
+  page_reads: PageReadsTable;
   grants: GrantsTable;
   folders: FoldersTable;
   folder_items: FolderItemsTable;
@@ -666,6 +689,8 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "created_at",
     "expires_at",
   ],
+  page_readers: ["page_id", "day", "user_id", "reads", "first_at", "last_at"],
+  page_reads: ["page_id", "day", "readers", "reads"],
   version_exports: ["version_id", "kind", "sha256", "size", "mime", "created_at"],
   events: ["seq", "id", "type", "page_id", "actor_id", "payload", "created_at"],
   jobs: [
