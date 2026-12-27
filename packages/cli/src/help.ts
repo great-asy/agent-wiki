@@ -1,4 +1,5 @@
 import { VERSION } from "@awiki/core";
+import { KB_HELP } from "./commands/kb.js";
 import { ASSETS_HELP } from "./help-assets.js";
 import { HANDOFF_HELP } from "./help-handoff.js";
 import { MANAGE_HELP } from "./help-manage.js";
@@ -24,6 +25,7 @@ Commands:
   password           Change your password
   sessions           List or sign out your signed-in browsers
   invite             Invite people (admins); accept an invite link
+  kb                 Manage local Markdown mirrors (mount, ls, unmount)
   folder             Organise pages in folders (ls, mkdir, add, remove, mv, rm)
   space              Team spaces: create, settings, picture and members
   comments <page>    Read a page's comment threads
@@ -353,6 +355,7 @@ is fine.
 Example:
   awiki react cm_2b6d9q4r7t1v +1 --json
 `,
+  kb: KB_HELP,
   folder: `Usage: awiki folder ls [<path>] [--space <space>]
        awiki folder mkdir <path>
        awiki folder add <path> <page>…
