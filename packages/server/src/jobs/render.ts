@@ -40,6 +40,8 @@ export interface RenderDeps {
   app?: (v: VersionsTable, signal: AbortSignal) => Promise<Rendition>;
   /** Told when the text of an app can be indexed. */
   indexer?: { wake(): void };
+  /** The indexer also schedules captions for newly available renditions. */
+  wakeOnRender?: boolean;
 }
 
 /** What one run did: `stored` wrote the row, `exists` found one, `gone` found no version, `skipped` can't read it. */
@@ -97,7 +99,7 @@ export async function renderVersion(
     },
     deps.clock,
   );
-  if (v.kind === "app") deps.indexer?.wake();
+  if (v.kind === "app" || deps.wakeOnRender) deps.indexer?.wake();
   return wrote ? "stored" : "exists";
 }
 

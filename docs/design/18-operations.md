@@ -32,7 +32,7 @@ Precedence: flags > env > config file (`--config awiki.toml`) > defaults. The fi
 | `embeddings` / `AWIKI_EMBEDDINGS` | `none` | `openai-compatible:<base url>:<model>` turns on semantic search (§13.3, D41). **Page text, private pages included, and search queries are then sent to that server**; use one you run yourself, or one you trust with all of it |
 | `embeddings_dims`, `embeddings_min` / `AWIKI_EMBEDDINGS_DIMS`, `AWIKI_EMBEDDINGS_MIN` | `512`, `0.3` | Vector length to ask for (`0`: the model's own), and the least similarity that counts as a match |
 | `AWIKI_EMBEDDINGS_KEY` (env only) | none | API key for the embeddings server |
-| `AWIKI_CAPTIONS` (env only) | `none` | `openai-compatible:<base-url>:<model>` sends eligible public image bytes to a trusted vision provider (§13.1, D51) |
+| `AWIKI_CAPTIONS` (env only) | `none` | `openai-compatible:<base-url>:<model>` sends eligible public image bytes to a trusted vision provider (§13.1, D51). See the [deployment guide](../deploy/image-captions.md) |
 | `AWIKI_CAPTIONS_KEY` (env only) | none | Optional API key for the caption provider |
 | `chromium` / `AWIKI_CHROMIUM` | auto-detect | path, or `off`; PDFs, covers and the text of apps (§14.7) |
 | `chromium_sandbox` / `AWIKI_CHROMIUM_SANDBOX` | `on` | `off` where the container forbids it (§14.7) |

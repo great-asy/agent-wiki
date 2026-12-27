@@ -166,7 +166,8 @@ export function versionRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       version: { id: v.id, number: v.number },
       title: r.title,
       markdown: format === "full" ? markdown : "",
-      data: format === "checks" ? [] : r.data,
+      data:
+        format === "checks" ? [] : [...r.data, ...((await deps.captions?.read(ctx, v.id)) ?? [])],
       checks: format === "data" ? [] : r.checks,
       renderer: RENDERER,
     });

@@ -12,6 +12,8 @@ import { hashPassword } from "../auth/password.js";
 import { DiskBlobStore } from "../blobs/disk.js";
 import { S3BlobStore } from "../blobs/s3.js";
 import { Chromium, findChromium } from "../browser/index.js";
+import { CaptionProvider } from "../captions/provider.js";
+import { Captions } from "../captions/service.js";
 import { checkOrigins, type ServerConfig } from "../config.js";
 import { createContentApp } from "../content/app.js";
 import { type Db, openPostgres, openSqlite } from "../db/connect.js";
@@ -176,7 +178,12 @@ export async function startServer(
         `Semantic search is on: the text of every page, private ones included, and every search go to ${new URL(start.embeddings.url).origin} (docs/deploy/semantic-search.md).`,
       );
     }
-    const indexer = new SearchIndexer({ db, blobs, ...vectors }, (m) => console.error(m));
+    const captions = start.captions
+      ? { captions: new Captions(db, blobs, new CaptionProvider(start.captions)) }
+      : {};
+    const indexer = new SearchIndexer({ db, blobs, ...vectors, ...captions }, (m) =>
+      console.error(m),
+    );
     const log = (m: string) => console.error(m);
     const chromium = await findChromium(start.chromium, env).then(
       (path) => (path ? new Chromium({ path, sandbox: start.chromiumSandbox }) : null),
@@ -188,11 +195,11 @@ export async function startServer(
     const browser = chromium ? { chromium } : {};
     const jobs = new JobWorker({
       db,
-      handlers: jobHandlers({ db, blobs, config, log, indexer, ...browser }),
+      handlers: jobHandlers({ db, blobs, config, log, indexer, ...captions, ...browser }),
       log,
     });
     const cleanup = new CleanupScheduler({ db, log, onScheduled: () => jobs.wake() });
-    const deps = { db, blobs, config, indexer, ...vectors, ...browser };
+    const deps = { db, blobs, config, indexer, ...vectors, ...captions, ...browser };
     const appFetch = createApp(deps, tail).fetch;
     const contentFetch = createContentApp(deps).fetch;
     let app: ServerType;

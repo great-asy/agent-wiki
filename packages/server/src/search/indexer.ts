@@ -11,6 +11,7 @@
 import { renderPage } from "@awiki/core";
 import type { Insertable } from "kysely";
 import type { BlobStore } from "../blobs/index.js";
+import type { Captions } from "../captions/service.js";
 import type { Db } from "../db/connect.js";
 import type { PagesTable, SearchChunksTable, VersionsTable } from "../db/schema.js";
 import { readRendition } from "../rendition.js";
@@ -41,7 +42,13 @@ export class SearchIndexer {
   private vectorsAt = 0;
 
   constructor(
-    private readonly deps: { db: Db; blobs: BlobStore; clock?: Clock; vectors?: Vectors },
+    private readonly deps: {
+      db: Db;
+      blobs: BlobStore;
+      clock?: Clock;
+      vectors?: Vectors;
+      captions?: Captions;
+    },
     private readonly log: (message: string) => void = () => {},
   ) {}
 
@@ -86,7 +93,10 @@ export class SearchIndexer {
   private async pass(): Promise<void> {
     while (!this.closed) {
       const pages = await this.stale();
-      if (pages.length === 0) return this.embed();
+      if (pages.length === 0) {
+        await this.deps.captions?.schedule();
+        return this.embed();
+      }
       for (const page of pages) {
         if (this.closed) return;
         try {

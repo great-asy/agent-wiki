@@ -6,6 +6,7 @@
 import { resolve } from "node:path";
 import { DEFAULT_PORT } from "@awiki/core";
 import { parseS3Url, type S3Options } from "../blobs/s3.js";
+import type { CaptionConfig } from "../captions/provider.js";
 import type { EmbeddingsConfig } from "../search/embedder.js";
 import { parseToml, type TomlValue } from "./toml.js";
 
@@ -36,6 +37,7 @@ export interface StartConfig {
   trustProxy: number;
   /** `embeddings`: null when semantic search is off (D41). */
   embeddings: EmbeddingsConfig | null;
+  captions: CaptionConfig | null;
   /**
    * How long shutdown waits for running jobs before handing them back to the
    * queue. Below the usual stop grace periods (Docker 10 s), so the hand-back
@@ -218,6 +220,7 @@ export function loadStartConfig(o: {
       host: get("host") ?? "127.0.0.1",
       bootstrapAdmin: get("bootstrapAdmin") ?? null,
       trustProxy,
+      captions: parseCaptions(o.env.AWIKI_CAPTIONS, o.env.AWIKI_CAPTIONS_KEY),
       embeddings: parseEmbeddings(
         get("embeddings"),
         get("embeddingsDims"),
@@ -234,6 +237,31 @@ export function loadStartConfig(o: {
 
 const PROVIDER =
   /^openai-compatible:(https?:\/\/(?:[^/:\s@[]+|\[[0-9a-f:]+\])(?::\d+)?(?:\/[^:\s]*)?):(\S+)$/i;
+
+function parseCaptions(raw: string | undefined, key: string | undefined): CaptionConfig | null {
+  if (raw === undefined || raw === "none") return null;
+  const match = PROVIDER.exec(raw);
+  if (!match?.[1] || !match[2])
+    throw new ConfigError("AWIKI_CAPTIONS requires openai-compatible:<base-url>:<model> or none.");
+  let url: URL;
+  try {
+    url = new URL(match[1]);
+  } catch {
+    throw new ConfigError("Invalid caption provider URL.");
+  }
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== "https:" &&
+      !(url.protocol === "http:" && /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/.test(url.hostname)))
+  )
+    throw new ConfigError(
+      "Use HTTPS for the caption provider (HTTP is allowed on loopback), without URL credentials, query or fragment.",
+    );
+  return { url: url.href.replace(/\/+$/, ""), model: match[2], key: key?.trim() || null };
+}
 
 function parseEmbeddings(
   raw: string | undefined,
