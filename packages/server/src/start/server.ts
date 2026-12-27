@@ -14,7 +14,7 @@ import { S3BlobStore } from "../blobs/s3.js";
 import { Chromium, findChromium } from "../browser/index.js";
 import { CaptionProvider } from "../captions/provider.js";
 import { Captions } from "../captions/service.js";
-import { checkOrigins, type ServerConfig } from "../config.js";
+import { checkOrigins, passKey, type ServerConfig } from "../config.js";
 import { createContentApp } from "../content/app.js";
 import { type Db, openPostgres, openSqlite } from "../db/connect.js";
 import { migrate } from "../db/migrate.js";
@@ -26,6 +26,7 @@ import { SearchIndexer } from "../search/indexer.js";
 import { Vectors } from "../search/vectors.js";
 import { transaction } from "../store/tx.js";
 import { createUser, getUserByHandle } from "../store/users.js";
+import { WebhookWorker } from "../webhooks/worker.js";
 import type { StartConfig } from "./config.js";
 
 export interface RunningServer {
@@ -163,6 +164,8 @@ export async function startServer(
     await migrate(db);
     const config: ServerConfig = {
       publicUrl: start.publicUrl,
+      signup: start.signup,
+      oidc: start.oidc,
       contentUrl: start.contentUrl,
       passKey: await loadPassKey(start.dataDir, env),
       contentExternal: start.contentExternal,
@@ -198,6 +201,7 @@ export async function startServer(
       handlers: jobHandlers({ db, blobs, config, log, indexer, ...captions, ...browser }),
       log,
     });
+    const webhooks = new WebhookWorker({ db, passKey: passKey(config), log });
     const cleanup = new CleanupScheduler({ db, log, onScheduled: () => jobs.wake() });
     const deps = { db, blobs, config, indexer, ...vectors, ...captions, ...browser };
     const appFetch = createApp(deps, tail).fetch;
@@ -230,6 +234,7 @@ export async function startServer(
     indexer.start();
     jobs.start();
     cleanup.start();
+    webhooks.start();
     return {
       appAddress: addressOf(app),
       contentAddress: addressOf(content),
@@ -246,7 +251,7 @@ export async function startServer(
           jobs: {
             // The browser goes once no job uses it.
             close: async (ms) => {
-              await jobs.close(ms);
+              await Promise.all([jobs.close(ms), webhooks.close()]);
               await chromium?.close();
             },
           },

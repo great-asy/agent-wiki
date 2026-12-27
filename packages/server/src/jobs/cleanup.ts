@@ -59,6 +59,7 @@ export const DEFAULT_CLEANUP_BATCH = 500;
 export const DEFAULT_PURGE_BATCH = 20;
 
 export type CleanupKind =
+  | "oidc_logins"
   | "kb_checkpoints"
   | "idempotency_keys"
   | "handoffs"
@@ -88,6 +89,7 @@ export interface CleanupOptions {
 }
 
 export interface CleanupResult {
+  oidc_logins: number;
   kb_checkpoints: number;
   idempotency_keys: number;
   handoffs: number;
@@ -149,6 +151,7 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
   const pageLimit = Math.max(1, Math.floor(o.purgeBatchSize ?? DEFAULT_PURGE_BATCH));
   const now = clock.now();
   const result: CleanupResult = {
+    oidc_logins: 0,
     kb_checkpoints: 0,
     idempotency_keys: 0,
     handoffs: 0,
@@ -248,10 +251,20 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
     return deleted(await tx.q.deleteFrom("events").where("seq", "in", seqs).executeTakeFirst());
   });
   if (result.events > 0) {
-    // No webhook deliveries exist yet (§15.3); when they do, a delivery whose
-    // cursor is behind the oldest kept event is dropped here and logged.
+    // A webhook behind retention resumes at the next surviving sequence (§15.3).
     o.log?.(`cleanup: dropped ${result.events} events older than 90 days`);
   }
+
+  await rows("oidc_logins", async (tx) => {
+    const expired = tx.q
+      .selectFrom("oidc_logins")
+      .select("state_hash")
+      .where("expires_at", "<=", now)
+      .limit(limit);
+    return deleted(
+      await tx.q.deleteFrom("oidc_logins").where("state_hash", "in", expired).executeTakeFirst(),
+    );
+  });
 
   // Session lookups already refuse these (`expires_at > now`); this only frees the rows.
   await rows("sessions", async (tx) => {

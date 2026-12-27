@@ -97,6 +97,31 @@ async function home(handle: string) {
 }
 
 describe.skipIf(!existsSync(BIN))("built awiki binary", () => {
+  it("registers, lists and removes an administrative webhook", async () => {
+    const alice = await home("alice");
+    const created = await alice.j(
+      "webhook",
+      "create",
+      "https://hooks.example.org/private?token=receiver",
+      "--space",
+      "alice",
+      "--types",
+      "page.created,comment.created",
+    );
+    expect(created.secret).toMatch(/^[a-zA-Z0-9_-]{43}$/);
+    const list = await alice.j("webhook", "ls", "--space", "alice");
+    expect(list.items).toContainEqual(created.webhook);
+    expect(JSON.stringify(list)).not.toContain(created.secret);
+    expect(JSON.stringify(list)).not.toContain("private");
+    const help = await alice.awiki("webhook", "--help");
+    expect(help.stdout).toContain("awiki webhook create");
+    expect(await alice.j("webhook", "rm", created.webhook.id)).toEqual({
+      id: created.webhook.id,
+      deleted: true,
+    });
+    expect((await alice.j("webhook", "ls", "--space", "alice")).items).toEqual([]);
+  });
+
   it("publishes, reads, shares and manages a page end to end", async () => {
     const a = await home("alice");
     const b = await home("bob");

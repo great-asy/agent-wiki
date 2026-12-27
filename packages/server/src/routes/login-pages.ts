@@ -61,7 +61,10 @@ const requestError = (message: string, code: string) =>
 
 /** Same-site `next` paths only, so the login form can't redirect elsewhere. */
 export function safeNext(next: string | undefined): string {
-  return next && /^\/(?!\/)[\w\-./?=&%@]*$/.test(next) ? next : "/";
+  if (!next || !/^\/(?!\/)[\w\-./?=&%@]*$/.test(next) || next.length > 2048) return "/";
+  const url = new URL(next, "https://local.invalid");
+  if (url.pathname.startsWith("//") || /%(?:2f|5c)/i.test(url.pathname)) return "/";
+  return url.pathname + url.search;
 }
 
 export function sameOrigin(c: Context, deps: AppDeps): boolean {
@@ -104,10 +107,15 @@ export function loginPages(app: Hono<AppEnv>, deps: AppDeps, failures: FixedWind
       ? `<p class="note">You're signed in as <strong>@${escapeHtml(signedIn.handle)}</strong>. <a href="${escapeHtml(next)}">Continue</a>, or sign in as someone else.</p>`
       : nextNote(next);
     const handle = state.handle ?? "";
+    const provider = deps.config.oidc
+      ? `<p><a class="btn" href="/login/oidc?next=${encodeURIComponent(next)}">Continue with OpenID Connect</a></p>`
+      : "";
+    if (deps.config.signup === "oidc-only")
+      return page(c, "Sign in", `<h1>Sign in</h1>${intro}${provider}`, 200, { after: agentHint() });
     return page(
       c,
       "Sign in",
-      `<h1>Sign in</h1>${intro}${banner}<form method="post" action="/login"><input type="hidden" name="next" value="${escapeHtml(next)}">
+      `<h1>Sign in</h1>${intro}${provider}${banner}<form method="post" action="/login"><input type="hidden" name="next" value="${escapeHtml(next)}">
 <label class="field">Handle <input type="text" name="handle" value="${escapeHtml(handle)}" autocomplete="username" autocapitalize="none" spellcheck="false" required${handle ? "" : " autofocus"}></label>
 <div class="field"><label for="password">Password</label><input id="password" type="password" name="password" autocomplete="current-password" required${handle ? " autofocus" : ""}${wrong ? ' aria-invalid="true" aria-describedby="password-err"' : ""}>${wrong ? `<span class="field-err" id="password-err" role="alert">${WRONG_PASSWORD}</span>` : ""}</div>
 <button type="submit" class="btn">Sign in</button>
@@ -120,6 +128,8 @@ export function loginPages(app: Hono<AppEnv>, deps: AppDeps, failures: FixedWind
   app.get("/login", (c) => loginForm(c, safeNext(c.req.query("next"))));
 
   app.post("/login", async (c) => {
+    if (deps.config.signup === "oidc-only")
+      return htmlPage(c, "Sign in", "<p>Use OpenID Connect to sign in.</p>", 403);
     const form = await c.req.parseBody();
     const next = safeNext(typeof form.next === "string" ? form.next : undefined);
     if (!sameOrigin(c, deps))

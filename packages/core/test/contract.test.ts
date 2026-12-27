@@ -124,6 +124,9 @@ describe("route contract", () => {
     "PUT /comments/{comment_id}/reactions/{name}",
     "DELETE /comments/{comment_id}/reactions/{name}",
     // v0.2 events contract (D37)
+    "GET /webhooks",
+    "POST /webhooks",
+    "DELETE /webhooks/{webhook_id}",
     "GET /events",
     "GET /pages/{page_id}/events",
     "GET /pages/{page_id}/subscription",
@@ -171,7 +174,7 @@ describe("route contract", () => {
     "POST /access-requests/{access_request_id}/reject",
     // v0.5 knowledge-base mounts (D50)
     "GET /changes",
-    // v0.5 read stats (D53)
+    // v0.5 read stats (D54)
     "GET /pages/{page_id}/reads",
     // §18.6 metrics (#156); outside /api/v1
     "GET /metrics",
@@ -218,6 +221,22 @@ describe("route contract", () => {
 describe("OIDC-only sign-in (D52)", () => {
   it.each(["/auth/login", "/invites/accept"])("documents local rejection on %s", (path) => {
     expect(spec.paths[path].post.responses["403"].$ref).toBe("#/components/responses/Forbidden");
+  });
+});
+
+describe("webhook registration contract (D53)", () => {
+  const path = spec.paths["/webhooks"];
+  it("limits the signing secret to creation and keeps the full destination private", () => {
+    const registration = spec.components.schemas.Webhook;
+    expect(registration.additionalProperties).toBe(false);
+    expect(registration.properties).not.toHaveProperty("url");
+    expect(registration.properties).not.toHaveProperty("secret");
+    expect(path.post.responses["201"].content["application/json"].schema.required).toContain(
+      "secret",
+    );
+    expect(
+      path.get.responses["200"].content["application/json"].schema.properties.items.items.$ref,
+    ).toBe("#/components/schemas/Webhook");
   });
 });
 
@@ -321,7 +340,7 @@ describe("image caption contract (D51)", () => {
   });
 });
 
-describe("read stats contract (D53)", () => {
+describe("read stats contract (D54)", () => {
   const op = spec.paths["/pages/{page_id}/reads"].get;
   const schemas = spec.components.schemas;
   const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });

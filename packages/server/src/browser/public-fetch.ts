@@ -34,6 +34,7 @@ for (const [net, bits] of [
   ["2001::", 23], // protocol assignments, Teredo
   ["2001:db8::", 32],
   ["2002::", 16], // 6to4
+  ["3fff::", 20], // documentation
 ] as const)
   blocked.addSubnet(net, bits, "ipv6");
 
@@ -56,11 +57,25 @@ export interface PublicFetchOptions {
   maxBytes?: number;
 }
 
+/** A webhook needs only the acknowledgement status. Never buffer a receiver's body. */
+export async function publicPost(
+  url: string,
+  body: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<number> {
+  return (await send(url, { headers, signal }, body)).status;
+}
+
 const MAX_BYTES = 20 * 1024 * 1024;
 const TIMEOUT_MS = 10_000;
 
 /** One GET, without following redirects: the browser asks again, and that is checked again. */
 export function publicFetch(url: string, o: PublicFetchOptions = {}): Promise<Fetched> {
+  return send(url, o);
+}
+
+function send(url: string, o: PublicFetchOptions, body?: string): Promise<Fetched> {
   const u = new URL(url);
   const host = u.hostname.replace(/^\[|\]$/g, "");
   return new Promise((resolve, reject) => {
@@ -72,7 +87,9 @@ export function publicFetch(url: string, o: PublicFetchOptions = {}): Promise<Fe
     const req = request(
       u,
       {
-        method: "GET",
+        method: body === undefined ? "GET" : "POST",
+        // A webhook checks DNS for every attempt, even if a previous socket is idle.
+        ...(body !== undefined && { agent: false }),
         headers: { ...o.headers, "accept-encoding": "identity" },
         signal: o.signal ? AbortSignal.any([signal, o.signal]) : signal,
         // Answers only with addresses that pass, so those are all it can connect to.
@@ -87,6 +104,11 @@ export function publicFetch(url: string, o: PublicFetchOptions = {}): Promise<Fe
         },
       },
       (res: IncomingMessage) => {
+        if (body !== undefined) {
+          resolve({ status: res.statusCode ?? 502, headers: [], body: new Uint8Array() });
+          res.destroy();
+          return;
+        }
         const chunks: Buffer[] = [];
         let size = 0;
         res.on("data", (c: Buffer) => {
@@ -104,6 +126,6 @@ export function publicFetch(url: string, o: PublicFetchOptions = {}): Promise<Fe
       },
     );
     req.on("error", reject);
-    req.end();
+    req.end(body);
   });
 }

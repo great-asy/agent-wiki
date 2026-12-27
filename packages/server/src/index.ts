@@ -22,6 +22,7 @@ import { inviteLimiter, inviteRoutes } from "./routes/invites.js";
 import { loginPages } from "./routes/login-pages.js";
 import { metricsRoutes } from "./routes/metrics.js";
 import { notificationRoutes } from "./routes/notifications.js";
+import { oidcRoutes } from "./routes/oidc.js";
 import { pageRoutes } from "./routes/pages.js";
 import { readerRoutes } from "./routes/reader.js";
 import { searchRoutes } from "./routes/search.js";
@@ -29,6 +30,7 @@ import { sharingLimiters, sharingRoutes } from "./routes/sharing.js";
 import { spaceRoutes } from "./routes/spaces.js";
 import { tokenRoutes } from "./routes/tokens.js";
 import { versionRoutes } from "./routes/versions.js";
+import { webhookRoutes } from "./routes/webhooks.js";
 import { SearchIndexer } from "./search/indexer.js";
 
 export type { AppDeps, AppEnv, Auth } from "./http/env.js";
@@ -82,6 +84,7 @@ export function createApp(deps?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
     // One outbox poller wakes every waiting stream and watch (§15.2).
     const tail = outbox ?? new OutboxTail(deps.db, deps.config.events?.pollMs ?? 250);
     eventRoutes(app, deps, tail);
+    webhookRoutes(app, deps);
     handoffRoutes(app, deps, tail);
     notificationRoutes(app, deps);
     pageRoutes(app, deps);
@@ -94,6 +97,7 @@ export function createApp(deps?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
     searchRoutes(app, deps);
     changesRoutes(app, deps);
     loginPages(app, deps, failures);
+    oidcRoutes(app, deps);
     const unlockFailures = unlockLimiter(deps.clock);
     contentAccessRoutes(app, deps, unlockFailures);
     readerRoutes(app, deps, unlockFailures, sharing.request);

@@ -43,7 +43,7 @@ Order: the events contract, then comment events and SSE (with subscriptions and 
 
 ## 20.5 v0.5 Knowledge base and scale
 
-**Adds**: `kb mount`/`sync` with the change feed, long-page splitting, image captions (optional); Postgres + S3 production profile; OIDC; webhooks; read stats; `server verify`. With read stats, related pages may list a page for co-reading alone (`co_read`), which amends the v0.3 rule of D39 that only links, outside links, shared words and folders list a page (D53).
+**Adds**: `kb mount`/`sync` with the change feed, long-page splitting, image captions (optional); Postgres + S3 production profile; OIDC; webhooks; read stats; `server verify`. With read stats, related pages may list a page for co-reading alone (`co_read`), which amends the v0.3 rule of D39 that only links, outside links, shared words and folders list a page (D54).
 
 **Done when**:
 1. A mount of a space with 1,000 pages syncs incrementally in < 5 s after one page changes; losing access removes the file.

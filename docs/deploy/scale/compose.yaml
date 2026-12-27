@@ -12,6 +12,11 @@ x-server: &server
     AWIKI_S3_ENDPOINT:
     AWIKI_S3_REGION:
     AWIKI_S3_SESSION_TOKEN:
+    AWIKI_SIGNUP: ${AWIKI_SIGNUP:-invite}
+    AWIKI_OIDC_ISSUER:
+    AWIKI_OIDC_CLIENT_ID:
+    AWIKI_OIDC_CLIENT_SECRET:
+    AWIKI_OIDC_DOMAINS:
     AWIKI_DATABASE_CA:
     AWIKI_PASS_KEY: ${AWIKI_PASS_KEY:?set one persistent key for both replicas}
     AWIKI_PUBLIC_URL: ${AWIKI_PUBLIC_URL:-http://localhost:7420}

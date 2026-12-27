@@ -1,11 +1,11 @@
--- 0022_read_stats: who read which page on which UTC day, and daily counts (§18.6, D53).
+-- 0023_read_stats: who read which page on which UTC day, and daily counts (§18.6, D54).
 --
 -- `page_readers` is the only place that ties a person to a page they read: one
 -- row per page, UTC day and signed-in reader, kept 30 days after its day
 -- (§18.4), then deleted. `reads` counts that person's counted reads that day.
 -- `last_at` is the time of their last counted read, kept only so the write path
 -- can tell whether 30 minutes have passed (the repeat rule, which wins over the
--- day boundary: D53); it is always on the row's own day. Nothing else about
+-- day boundary: D54); it is always on the row's own day. Nothing else about
 -- when someone read is stored. Co-reading for related pages (§13.4) is worked
 -- out from these rows: the same user on two pages, on finished days at most 6
 -- apart.
@@ -17,7 +17,7 @@
 -- `day` is the UTC day number: floor(ms since the epoch / 86 400 000), so
 -- 2026-12-26 is 20813. Windows are plain integer ranges on both engines.
 -- Both tables name the page, so purging a page deletes its rows (§18.4).
--- No API returns a row of `page_readers` (hard rule 9, D53).
+-- No API returns a row of `page_readers` (hard rule 9, D54).
 
 CREATE TABLE page_readers (
   page_id  TEXT NOT NULL REFERENCES pages (id),

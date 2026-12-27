@@ -269,7 +269,7 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
           created_at: now,
         })
         .execute();
-      // Read stats (D53): the other user read it, and the linker, on the same day.
+      // Read stats (D54): the other user read it, and the linker, on the same day.
       const day = Math.floor(now / DAY);
       await q
         .insertInto("page_readers")

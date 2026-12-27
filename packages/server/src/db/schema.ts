@@ -271,7 +271,7 @@ export interface KbCheckpointsTable {
 }
 
 /**
- * Who read a page on a UTC day (0022, D53): kept 30 days, never returned by
+ * Who read a page on a UTC day (0023, D54): kept 30 days, never returned by
  * the API. `day` is the UTC day number, `floor(ms / 86_400_000)`. `last_at`
  * is the last counted read, on `day`, kept only for the 30-minute repeat rule.
  */
@@ -283,7 +283,7 @@ export interface PageReadersTable {
   last_at: number;
 }
 
-/** Daily read counts per page (0022, D53), folded from `page_readers`. Names nobody. */
+/** Daily read counts per page (0023, D54), folded from `page_readers`. Names nobody. */
 export interface PageReadsTable {
   page_id: string;
   day: number;
@@ -317,6 +317,23 @@ export interface EventsTable {
   actor_id: string | null;
   payload: string;
   created_at: number;
+}
+
+export interface WebhooksTable {
+  id: string;
+  space_id: string | null;
+  creator_id: string;
+  token_id: string | null;
+  url: string;
+  types: string;
+  created_at: number;
+  cursor_seq: number;
+  pending_seq: number | null;
+  attempts: Generated<number>;
+  first_attempt_at: number | null;
+  next_attempt_at: number;
+  lease_id: string | null;
+  lease_until: number | null;
 }
 
 export interface JobsTable {
@@ -490,6 +507,7 @@ export interface Database {
   share_links: ShareLinksTable;
   access_requests: AccessRequestsTable;
   page_vectors: PageVectorsTable;
+  webhooks: WebhooksTable;
   events: EventsTable;
   jobs: JobsTable;
   idempotency_keys: IdempotencyKeysTable;
@@ -736,6 +754,22 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
   page_readers: ["page_id", "day", "user_id", "reads", "last_at"],
   page_reads: ["page_id", "day", "readers", "reads"],
   version_exports: ["version_id", "kind", "sha256", "size", "mime", "created_at"],
+  webhooks: [
+    "id",
+    "space_id",
+    "creator_id",
+    "token_id",
+    "url",
+    "types",
+    "created_at",
+    "cursor_seq",
+    "pending_seq",
+    "attempts",
+    "first_attempt_at",
+    "next_attempt_at",
+    "lease_id",
+    "lease_until",
+  ],
   events: ["seq", "id", "type", "page_id", "actor_id", "payload", "created_at"],
   jobs: [
     "id",

@@ -7,13 +7,13 @@ import { makePage, makeUser } from "./fixtures.js";
 import { ENGINES, useDb } from "./harness.js";
 
 /**
- * Contract tests for the read-stats tables (0022, D53, §18.4, §18.6), on both
+ * Contract tests for the read-stats tables (0023, D54, §18.4, §18.6), on both
  * engines.
  *
  * REFERENCE QUERIES FOR #192. Nothing in `src/` records or counts reads yet:
  * `countRead`, `fold`, `throughDay`, `answer`, `coReaders` and `cleanupCutoff`
  * below are written in this test file. They pin what the schema must support
- * and what D53 means in numbers (the repeat rule across midnight, windows
+ * and what D54 means in numbers (the repeat rule across midnight, windows
  * shown whole, rounding, `through`, the co-reading join). #192 (counts) and
  * #193 (co-reading) implement them in the server and should move these tests
  * onto the real code, keeping the cases.
@@ -21,20 +21,20 @@ import { ENGINES, useDb } from "./harness.js";
 
 const DAY_MS = 86_400_000;
 const MIN_MS = 60_000;
-/** A read counts 30 minutes or more after the person's last counted read (D53). */
+/** A read counts 30 minutes or more after the person's last counted read (D54). */
 const REPEAT_MS = 30 * MIN_MS;
 /** Per-user rows are kept for their day and the 30 days after it (§18.4). */
 const READER_RETENTION_DAYS = 30;
 /** Two reads co-occur when their UTC days are at most 6 apart (§13.4). */
 const CO_READ_WINDOW_DAYS = 7;
-/** People other than the caller a window, or a co-read pair, needs (D53). */
+/** People other than the caller a window, or a co-read pair, needs (D54). */
 const MIN_OTHERS = 5;
-/** Shown numbers are rounded down to a multiple of this (D53). */
+/** Shown numbers are rounded down to a multiple of this (D54). */
 const STEP = 5;
 
 const dayOf = (ms: number) => Math.floor(ms / DAY_MS);
 
-/** Reference write path: count a read by `userId` at `at`, or not (D53 repeats). */
+/** Reference write path: count a read by `userId` at `at`, or not (D54 repeats). */
 async function countRead(db: Db, pageId: string, userId: string, at: number) {
   const day = dayOf(at);
   // The repeat rule wins over the day boundary: look at yesterday's row too.
@@ -88,7 +88,7 @@ async function fold(db: Db, day: number) {
       .execute();
 }
 
-/** `through`: the last day that is over and folded; never today (D53). */
+/** `through`: the last day that is over and folded; never today (D54). */
 const throughDay = (today: number, lastFolded: number | null) =>
   lastFolded === null ? null : Math.min(today - 1, lastFolded);
 
@@ -121,7 +121,7 @@ async function window(db: Db, pageId: string, caller: string, from: number, to: 
     : { readers: null, reads: null };
 }
 
-/** Reference read path for `GET /pages/:id/reads` (D53). */
+/** Reference read path for `GET /pages/:id/reads` (D54). */
 async function answer(db: Db, pageId: string, caller: string, through: number): Promise<Answer> {
   const last_7_days = await window(db, pageId, caller, through - 6, through);
   const last_30_days = await window(db, pageId, caller, through - 29, through);

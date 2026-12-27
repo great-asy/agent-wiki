@@ -1,5 +1,6 @@
 import { VERSION } from "@awiki/core";
 import { KB_HELP } from "./commands/kb.js";
+import { WEBHOOK_HELP } from "./commands/webhook.js";
 import { ASSETS_HELP } from "./help-assets.js";
 import { HANDOFF_HELP } from "./help-handoff.js";
 import { MANAGE_HELP } from "./help-manage.js";
@@ -35,6 +36,7 @@ Commands:
   notifications      What concerns you: mentions, replies, shares, requests
   watch              Wait for threads handed to you and claim them
   review <file>      Collect notes on a local draft in the browser before publishing
+  webhook            Register, list or remove administrative event receivers
   subscribe <page>   Follow a page's events (unsubscribe <page> stops)
   publish <file>     Publish a page, or a new version of a bound file
   asset              Images and files that pages use: put, ls, get, rm
@@ -355,6 +357,7 @@ is fine.
 Example:
   awiki react cm_2b6d9q4r7t1v +1 --json
 `,
+  webhook: WEBHOOK_HELP,
   kb: KB_HELP,
   folder: `Usage: awiki folder ls [<path>] [--space <space>]
        awiki folder mkdir <path>

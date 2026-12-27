@@ -18,6 +18,8 @@ export AWIKI_S3_SECRET_ACCESS_KEY='YOUR-SECRET-KEY'
 export AWIKI_PASS_KEY="$(openssl rand -hex 32)"
 ```
 
+For shared browser and CLI sign-in through an identity provider, export the settings in the [OpenID Connect guide](../oidc.md). The Compose profile passes them to both replicas.
+
 ## Start and sign in
 
 ```sh

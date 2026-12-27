@@ -84,12 +84,12 @@ awiki server verify --database-url "$DATABASE_URL" --blobs "s3://bucket/blobs?en
 | Soft-deleted pages | 30 days, then purged (rows; blobs stay until GC) |
 | Idempotency keys | 7 days (D4) |
 | KB checkpoints (v0.5, D50) | Up to 7 days. An expired or evicted checkpoint requires a new enumeration (§13.5) |
-| Per-person read records, `page_readers` (v0.5, D53) | Their UTC day and the 30 days after it, then deleted (longer only while the hourly fold is behind, so the 30-day window ending at `through` stays whole); a purged page's rows go with it |
-| Daily read counts, `page_reads` (v0.5, D53) | As long as the page; a purged page's rows go with it |
+| Per-person read records, `page_readers` (v0.5, D54) | Their UTC day and the 30 days after it, then deleted (longer only while the hourly fold is behind, so the 30-day window ending at `through` stays whole); a purged page's rows go with it |
+| Daily read counts, `page_reads` (v0.5, D54) | As long as the page; a purged page's rows go with it |
 | App file uploads (who sent which file) | 7 days; a file no page has by then must be sent again (blobs stay until GC) |
 | Passes | Not stored (stateless) |
 | Handoffs | Finished ones 90 days; a purged page's handoffs are deleted with it |
-| Events | 90 days (webhook cursors must not fall behind; deliveries older than that are dropped and logged) |
+| Events | 90 days. Drop and log expired outbox rows even for a stalled webhook. Individual deliveries have a 24-hour retry window (D53). |
 | Sessions | until expiry (then deleted) |
 | Jobs | `done` 7 days, `failed` 30 days after their last update |
 
@@ -105,7 +105,7 @@ Purging a page deletes the rows that name the page, its versions or its comments
 
 - Structured JSON logs (one line per request: request id, actor id, route, status, ms).
 - `GET /metrics` (Prometheus text, admin token or private network): request counts and latency by route, job queue depth, SSE connections, blob store errors. "Private network" depends on `trust_proxy` being right (§18.2), so a reverse proxy facing the internet should block `/metrics` itself and the scraper should reach the server directly, or send an admin token.
-- Read stats (v0.5, D53): `page_reads (page_id, day, readers, reads)` folded hourly from the per-user records, for "N readers" lines and related pages; per-user read records (`page_readers`, with only the last counted read's time) kept 30 days (`0022_read_stats`).
+- Read stats (v0.5, D54): `page_reads (page_id, day, readers, reads)` folded hourly from the per-user records, for "N readers" lines and related pages; per-user read records (`page_readers`, with only the last counted read's time) kept 30 days (`0023_read_stats`).
   - **A read** is a successful open (`200`, or `304` on revalidation) by a signed-in reader with `canRead`: the reader shell `GET /p/:id`, or a full `GET /pages/:id/rendition` (`awiki read`, MCP) not sent with `X-Awiki-Purpose: sync` (KB mounts). Metadata, diffs, `/content`, search, exports, assets, prefetches and anonymous traffic are not reads.
   - **One row per page, UTC day and reader**; a read within 30 minutes of that reader's last counted one is the same read, even across midnight (it stays on the first day). Days are UTC day numbers.
   - **Counts**: `GET /pages/:id/reads` (`canRead`, CLI `awiki reads`, #192): distinct readers and reads over the last 7 and 30 finished UTC days, and all-time reads. A window with fewer than 5 readers other than the caller is all `null`, `all_time` shows only with the 30-day window, and every shown number is rounded down to a multiple of 5, so subtracting answers gives no exact count. `through` is the last finished day the hourly fold has written; never today. No API names a reader or lists anyone's reads.

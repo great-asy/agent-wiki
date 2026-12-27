@@ -62,7 +62,7 @@ for (const engine of ENGINES) {
       expect(await count(db, "pages", "id", linker.id)).toBe(1);
       expect(await count(db, "versions", "page_id", linker.id)).toBe(1);
       expect(await blobCount(db)).toBe(blobs);
-      // Its readers' rows for other pages stay (D53): purge forgets this page only.
+      // Its readers' rows for other pages stay (D54): purge forgets this page only.
       expect(await count(db, "page_readers", "page_id", linker.id)).toBe(1);
       expect(await count(db, "page_reads", "page_id", linker.id)).toBe(1);
       expect(await count(db, "page_readers", "user_id", other.id)).toBe(1);
