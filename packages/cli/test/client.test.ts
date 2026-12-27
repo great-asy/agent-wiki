@@ -44,6 +44,15 @@ describe("ApiClient", () => {
     expect(seen?.init.body).toBe('{"a":1}');
   });
 
+  it("passes the complete KB scan query and returns the final checkpoint", async () => {
+    const result = await client(async (url, init) => {
+      expect(init.method).toBe("GET");
+      expect(url).toBe("http://wiki.test/api/v1/changes?scope=team&since=old&cursor=next&limit=2");
+      return Response.json({ items: [], next_cursor: null, checkpoint: "new" });
+    }).listChanges({ scope: "team", since: "old", cursor: "next", limit: 2 });
+    expect(result.body).toEqual({ items: [], next_cursor: null, checkpoint: "new" });
+  });
+
   it("retries 503, 429 and network errors with the same idempotency key", async () => {
     const keys: (string | null)[] = [];
     const sleeps: number[] = [];

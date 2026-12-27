@@ -10,6 +10,7 @@ import { accountRoutes } from "./routes/accounts.js";
 import { assetRoutes } from "./routes/assets.js";
 import { authRoutes } from "./routes/auth.js";
 import { blobRoutes } from "./routes/blobs.js";
+import { changesRoutes } from "./routes/changes.js";
 import { commentRoutes } from "./routes/comments.js";
 import { contentAccessRoutes, unlockLimiter } from "./routes/content-access.js";
 import { eventRoutes } from "./routes/events.js";
@@ -91,6 +92,7 @@ export function createApp(deps?: AppDeps): Hono<AppEnv> {
     grantRoutes(app, deps);
     sharingRoutes(app, deps, sharing);
     searchRoutes(app, deps);
+    changesRoutes(app, deps);
     loginPages(app, deps, failures);
     const unlockFailures = unlockLimiter(deps.clock);
     contentAccessRoutes(app, deps, unlockFailures);

@@ -16,7 +16,7 @@ export const PASS_TTL_MS = 10 * 60 * 1000;
 /** Unlocks last 24 hours (§12.2). */
 export const UNLOCK_TTL_MS = 24 * 60 * 60 * 1000;
 
-type Purpose = "pass" | "unlock";
+type Purpose = "pass" | "unlock" | "kb-cursor";
 
 function mac(key: Uint8Array, purpose: Purpose, payload: string): Buffer {
   return createHmac("sha256", key).update(`${purpose}\0${payload}`, "utf8").digest();
@@ -104,4 +104,27 @@ export function verifyUnlock(key: Uint8Array, token: string, now: number): Unloc
   const v = open(key, "unlock", token, now);
   if (!v || typeof v.p !== "string" || typeof v.f !== "string") return null;
   return { p: v.p, f: v.f, exp: v.exp as number };
+}
+
+export interface KbCursor {
+  binding: string;
+  offset: number;
+  exp: number;
+}
+
+export function signKbCursor(key: Uint8Array, cursor: KbCursor): string {
+  return sign(key, "kb-cursor", cursor);
+}
+
+export function verifyKbCursor(key: Uint8Array, token: string, now: number): KbCursor | null {
+  const value = token.length <= 1024 && open(key, "kb-cursor", token, now);
+  if (
+    !value ||
+    typeof value.binding !== "string" ||
+    typeof value.offset !== "number" ||
+    !Number.isSafeInteger(value.offset) ||
+    value.offset < 1
+  )
+    return null;
+  return { binding: value.binding, offset: value.offset, exp: value.exp as number };
 }

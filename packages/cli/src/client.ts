@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { API_PREFIX, AwikiError, ERROR_STATUS, type ErrorBody, type ErrorCode } from "@awiki/core";
+import {
+  API_PREFIX,
+  AwikiError,
+  ERROR_STATUS,
+  type ErrorBody,
+  type ErrorCode,
+  type KbChanges,
+  type KbChangesQuery,
+} from "@awiki/core";
 
 /** Delays before each retry (§10.7); jittered by ±20 %. */
 export const RETRY_DELAYS_MS = [500, 2000, 5000] as const;
@@ -79,6 +87,10 @@ export class ApiClient {
 
   get hasToken(): boolean {
     return this.options.token !== null;
+  }
+
+  listChanges(query: KbChangesQuery): Promise<ApiResponse<KbChanges>> {
+    return this.request("GET", "/changes", { query });
   }
 
   async request<T>(
