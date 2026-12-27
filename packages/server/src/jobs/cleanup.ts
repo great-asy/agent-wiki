@@ -334,6 +334,7 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
   });
 
   // Read stats: rows on days no window ending at `through` can still show (D54).
+  // TODO(#192): pass the recorded `through` so a late fold holds rows back.
   const readCutoff = readStatsCutoff(now);
   await rows("page_readers", (tx) => deleteOldPageReaders(tx, readCutoff, limit));
   await rows("page_reads", (tx) => deleteOldPageReads(tx, readCutoff, limit));
