@@ -87,6 +87,8 @@ A mount uses the user's own credentials. A space scope includes every live page 
 3. **Reconcile.** For an `upsert`, fetch `GET /pages/:id/rendition?version=<version.id>` if the file is missing or its version or `rendition_revision` changed. A metadata-only change can reuse local content. For a `remove`, drop every managed file and index entry for the id. On a full enumeration, also remove managed pages absent from the complete result. Never infer removal from a partial enumeration.
 4. **Commit.** Save the checkpoint in `.awiki-mount.json` only after the files, indexes and page map reflect the entire scan. Keep that state free of credentials. If an interrupted write leaves the file map inconsistent, reconcile a full enumeration before resuming incremental sync. A cron or launchd entry or `kb sync --watch` can repeat this process.
 
+Run `awiki kb sync <dir> --json` for one mount or omit the directory for all mounts registered in this CLI home. Reports include page, upsert, removal and fetched-rendition counts. Watch mode polls every 30 seconds and streams a report after each completed poll. An interrupted file installation is recorded in the private CLI state so the next sync can verify existing files and reconcile using current permissions. A failed fetch leaves the checkpoint unchanged. Removals already confirmed by a completed scan or a denied rendition can still be applied.
+
 For example, a scan after a page leaves a folder can end with the following response. No title, address or reason accompanies the old id.
 
 ```json

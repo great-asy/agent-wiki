@@ -58,14 +58,17 @@ export function useKbBinary() {
       AWIKI_URL: url,
       AWIKI_TOKEN: token,
     };
+    function start(...args: string[]) {
+      return spawn(process.execPath, [BIN, ...args, "--json"], {
+        cwd: home,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    }
     function run(...args: string[]) {
       return new Promise<{ code: number | null; stdout: string; stderr: string }>(
         (resolve, reject) => {
-          const child = spawn(process.execPath, [BIN, ...args, "--json"], {
-            cwd: home,
-            env,
-            stdio: ["ignore", "pipe", "pipe"],
-          });
+          const child = start(...args);
           let stdout = "",
             stderr = "";
           child.stdout.setEncoding("utf8").on("data", (s) => {
@@ -94,7 +97,7 @@ export function useKbBinary() {
       expect(res.ok, text).toBe(true);
       return text.length ? JSON.parse(text) : null;
     }
-    return { home, handle, token, url, run, json, request };
+    return { home, handle, token, url, run, start, json, request };
   }
   return { actor };
 }

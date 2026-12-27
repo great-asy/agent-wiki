@@ -16,6 +16,7 @@ export interface Manifest {
   server: string;
   scope: string;
   checkpoint: string;
+  needs_full?: boolean;
   pages: Record<string, MountedPage>;
   hashes: Record<string, string>;
 }
@@ -113,19 +114,26 @@ async function statIfPresent(path: string) {
   });
 }
 
-export async function verifyFile(dir: string, name: string, expected: string) {
+export async function fileHash(dir: string, name: string): Promise<string | null> {
   const parent = parentOf(name);
   if (parent) {
     const stat = await statIfPresent(join(dir, parent));
-    if (!stat) return false;
+    if (!stat) return null;
     if (!stat.isDirectory()) throw unsafe(`A managed directory was replaced: ${parent}`);
   }
   const file = join(dir, name);
   const stat = await statIfPresent(file);
-  if (!stat) return false;
-  if (!stat.isFile() || digest(await readFile(file)) !== expected) {
+  if (!stat) return null;
+  if (!stat.isFile()) {
     throw unsafe(`A managed file was changed or replaced: ${name}`);
   }
+  return digest(await readFile(file));
+}
+
+export async function verifyFile(dir: string, name: string, expected: string) {
+  const hash = await fileHash(dir, name);
+  if (hash === null) return false;
+  if (hash !== expected) throw unsafe(`A managed file was changed: ${name}`);
   return true;
 }
 
@@ -146,8 +154,7 @@ export async function removeManagedFiles(dir: string, hashes: Record<string, str
   }
 }
 
-export async function unmount(ctx: Ctx, dir: string) {
-  const m = await loadMount(ctx, dir);
+export async function unmount(ctx: Ctx, dir: string, m: Manifest) {
   await removeManagedFiles(dir, m.hashes);
   await unlink(join(dir, MANIFEST));
   await unlink(registration(ctx, dir));
