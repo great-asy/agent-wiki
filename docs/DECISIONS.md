@@ -477,6 +477,15 @@ All configurable (`limits.*`, §18.2).
   - Keep completed baselines in `kb_checkpoints` (0019), shared by all instances. Store only the hash of the opaque checkpoint token, user and credential ids, scope, timestamps and a JSON map from page ids to fingerprints. Never store page text, titles or credentials in the map. A purged page's id must survive until reconciliation. A checkpoint grants no read access.
   - Reuse an unchanged baseline while valid. Expire checkpoints after seven days, clean them up hourly and bound the cache per user. Eviction is safe because a client can always reconcile a fresh enumeration against its own file map. Measure scan cost against §20.5 before adding a separate change log.
 
+### D51. Optional captions for public images
+
+- Status: **proposed** (#182).
+- **Recommendation**: an administrator can opt into a trusted vision provider using `AWIKI_CAPTIONS=openai-compatible:<base-url>:<model>` and an optional environment-only `AWIKI_CAPTIONS_KEY`. Default `none`. Require HTTPS except on loopback. Use the same configuration on every instance. Never follow redirects or send page text, URLs, credentials from the user, or filenames to the provider.
+- Use only PNG, JPEG and WebP blobs up to 5 MiB referenced by an empty-alt Markdown image in the current rendition. Check the version's `version_assets` association and skip deleted assets, authored asset descriptions, images with authored alt text and arbitrary remote URLs. Deduplicate identical bytes per version. Check that the live page is readable by the anonymous actor before sending bytes and again before storing the result. This excludes private, internal, deleted and password-protected pages.
+- Request one line per eligible image. Store the ordered `image_caption` entries as derived data in `rendition_captions`, keyed by version with a provider fingerprint and content revision. A changed endpoint, model or prompt invalidates the cache. The cache follows the version on purge. A timeout, refusal or invalid response leaves the original rendition usable. Reads never wait for the provider.
+- Return captions only for an enabled, matching provider on a still-public page that the caller can read. A KB page's `rendition_revision` includes the effective caption revision, including changes to or from no captions. Mounts append marked, untrusted descriptions to the local Markdown. Neither source versions nor the original rendition blobs change.
+- Why: a vision service receives image bytes. Allowing it to read only images already available to the public protects private content even when a queued job outlives a grant or the deployment uses an external provider.
+
 ### D23. Groups later
 
 - **Recommendation**: no groups in v0.x; grants are per user. A `groups` table with plugin-provided membership (e.g. chat groups, IdP groups) comes after v0.5.

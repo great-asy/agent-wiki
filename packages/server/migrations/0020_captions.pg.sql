@@ -1,0 +1,1 @@
+ALTER TABLE rendition_captions ENABLE ROW LEVEL SECURITY;
