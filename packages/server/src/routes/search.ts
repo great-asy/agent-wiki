@@ -2,6 +2,7 @@
 import { type Actor, API_PREFIX, AwikiError, isId, queryTerms } from "@awiki/core";
 import type { Context, Hono } from "hono";
 import type { PagesTable } from "../db/schema.js";
+import { forkSourcesJson } from "../fork.js";
 import type { AppDeps, AppEnv } from "../http/env.js";
 import { pageJson } from "../http/page-json.js";
 import { loadPage } from "../http/pages.js";
@@ -64,11 +65,24 @@ export function searchRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
     );
     const group = async (g: Group) => {
       const items = [];
+      const from = await forkSourcesJson(
+        ctx,
+        actor,
+        g.hits.map((h) => h.pageId),
+      );
       for (const hit of g.hits) {
         // Loaded again through the one read path: access may have changed since the query.
         const loaded = await loadPageAccess(ctx, actor, hit.pageId);
         const page =
-          loaded && (await pageJson(ctx, deps.config, actor, loaded.page, loaded.access));
+          loaded &&
+          (await pageJson(
+            ctx,
+            deps.config,
+            actor,
+            loaded.page,
+            loaded.access,
+            from.get(hit.pageId) ?? null,
+          ));
         const version = await getVersion(ctx, hit.versionId);
         if (!page?.permissions.read || !version) continue;
         items.push({
@@ -112,9 +126,23 @@ export function searchRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       }),
     );
     const items = [];
+    const from = await forkSourcesJson(
+      ctx,
+      actor,
+      found.map((r) => r.pageId),
+    );
     for (const r of found) {
       const loaded = await loadPageAccess(ctx, actor, r.pageId);
-      const json = loaded && (await pageJson(ctx, deps.config, actor, loaded.page, loaded.access));
+      const json =
+        loaded &&
+        (await pageJson(
+          ctx,
+          deps.config,
+          actor,
+          loaded.page,
+          loaded.access,
+          from.get(r.pageId) ?? null,
+        ));
       if (json?.permissions.read) items.push({ page: json, score: r.score, reasons: r.reasons });
     }
     return c.json({ items });

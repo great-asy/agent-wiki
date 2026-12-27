@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
+import { h, render } from "preact";
+import { act } from "preact/test-utils";
 import { describe, expect, it } from "vitest";
 import { parseShellInput } from "../src/input.js";
-import { fakeApi, flush, input, mountApp, PAGE } from "./frame.js";
+import { ForkPanel } from "../src/shell/Fork.js";
+import { fakeApi, flush, input, mountApp, mountNode, PAGE } from "./frame.js";
 
 const FORK = "pg_9c2d4f6h8j0k";
 const forked = {
@@ -67,6 +70,51 @@ describe("forking from the page menu (§7.10, D55)", () => {
     expect(keys).toHaveLength(3);
     expect(new Set(keys).size).toBe(1);
     expect(p.button("Open your copy")).toBeTruthy();
+  });
+
+  it("uses another key for another version, so a swapped-in version isn't refused as reused", async () => {
+    const { calls, keys } = api(["lost", "lost"]);
+    const root = mountNode(h(ForkPanel, { input }));
+    const click = (name: string) =>
+      act(() => [...root.querySelectorAll("button")].find((b) => b.textContent === name)?.click());
+    click("Fork");
+    await flush();
+    // A newer version is swapped in while the panel is open (§8.8).
+    const v5 = { ...input, version: { ...input.version, id: "v_cccccccccccc", number: 5 } };
+    act(() => render(h(ForkPanel, { input: v5 }), root));
+    await flush();
+    expect(root.textContent).toContain("version 5");
+    expect(root.textContent).not.toContain("Couldn't reach");
+    click("Fork");
+    await flush();
+    click("Try again");
+    await flush();
+    expect(calls.map((c) => (c.body as { version: string }).version)).toEqual([
+      input.version.id,
+      "v_cccccccccccc",
+      "v_cccccccccccc",
+    ]);
+    expect(keys[1]).not.toBe(keys[0]);
+    // Retrying the same version keeps its key.
+    expect(keys[2]).toBe(keys[1]);
+    expect(root.textContent).toContain("Open your copy");
+  });
+
+  it("explains a refusal on a password page as a lapsed unlock", async () => {
+    api([
+      {
+        status: 403,
+        body: { error: { code: "forbidden", message: "This page needs a password." } },
+      },
+    ]);
+    const locked = { ...input, page: { ...input.page, visibility: "password" as const } };
+    const p = await mountApp(locked);
+    p.click("More");
+    p.click("Fork this version");
+    p.click("Fork");
+    await flush();
+    expect(p.root.textContent).toContain("Your unlock of this page has lapsed");
+    expect(p.root.textContent).toContain("enter the password again");
   });
 
   it("isn't offered to signed-out readers, on drafts or on web apps", async () => {

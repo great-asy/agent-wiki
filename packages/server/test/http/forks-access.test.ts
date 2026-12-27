@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { runCleanup } from "../../src/index.js";
 import { ENGINES } from "../store/harness.js";
+import { ORIGIN } from "./app.js";
 import { shellInput, useForks } from "./forks-helpers.js";
 import type { SharingPerson } from "./sharing-helpers.js";
 
@@ -98,12 +99,57 @@ for (const engine of ENGINES) {
       await grant(bob, f.page.id, carol);
       expect((await carol.as("GET", `/api/v1/pages/${src.page.id}`)).status).toBe(404);
       expect((await carol.as("GET", `/api/v1/assets/${kept}`)).status).toBe(200);
+      // …and is never told the source's id through it (D55, hard rule 9).
+      const carolsAsset = await carol.as("GET", `/api/v1/assets/${kept}`);
+      expect(carolsAsset.json.page_id).toBeNull();
+      expect(carolsAsset.text).not.toContain(src.page.id);
+      const carolsList = await carol.as("GET", `/api/v1/pages/${f.page.id}/assets`);
+      expect(carolsList.status).toBe(200);
+      expect(carolsList.json.items.map((i: { id: string }) => i.id)).toEqual([kept]);
+      expect(carolsList.json.items[0].page_id).toBeNull();
+      expect(carolsList.text).not.toContain(src.page.id);
+      // The uploader is still named (D55, to confirm).
+      expect(carolsAsset.json.owner.handle).toBe(alice.handle);
       const dave = await person();
       expect((await dave.as("GET", `/api/v1/assets/${kept}`)).status).toBe(404);
+      // Public, the same for anyone.
+      ok(await bob.as("PATCH", `/api/v1/pages/${f.page.id}`, { visibility: "public" }));
+      const anon = await a.call("GET", `/api/v1/pages/${f.page.id}/assets`);
+      expect(anon.status).toBe(200);
+      expect(anon.text).not.toContain(src.page.id);
+      expect((await a.call("GET", `/api/v1/assets/${kept}`)).text).not.toContain(src.page.id);
+      // Whoever can read the source still gets its id, in both routes.
+      expect(ok(await bob.as("GET", `/api/v1/assets/${kept}`)).page_id).toBe(src.page.id);
+      const bobsList = ok(await bob.as("GET", `/api/v1/pages/${f.page.id}/assets`));
+      expect(bobsList.items[0].page_id).toBe(src.page.id);
+      expect(ok(await alice.as("GET", "/api/v1/assets")).items[0].page_id).toBe(src.page.id);
       // The fork's live version uses it, so Alice can't delete it (D44, D55).
       const del = await alice.as("DELETE", `/api/v1/assets/${kept}`);
       expect(del.status).toBe(409);
       expect(del.json.error.details).toMatchObject({ reason: "referenced" });
+    });
+
+    it("forks a password page for whoever unlocked it, through the unlock", async () => {
+      const alice = await person();
+      const bob = await person();
+      const src = await publish(alice, "<p>behind a password</p>");
+      ok(
+        await alice.as("PATCH", `/api/v1/pages/${src.page.id}`, {
+          visibility: "password",
+          password: "correct horse",
+        }),
+      );
+      const locked = await fork(bob, src.page.id);
+      expect(locked.status).toBe(403);
+      expect(locked.json.error.details).toMatchObject({ reason: "password_required" });
+      const open = ok(
+        await bob.as("POST", `/api/v1/pages/${src.page.id}/unlock`, { password: "correct horse" }),
+      );
+      const unlocked = await a.call("POST", `/api/v1/pages/${src.page.id}/forks`, {
+        cookie: `${bob.cookie}; awiki_unlock_${src.page.id}=${open.unlock_token}`,
+        origin: ORIGIN,
+      });
+      expect(unlocked.status, unlocked.text).toBe(201);
     });
 
     it("shows forked_from only while the caller can read the source", async () => {

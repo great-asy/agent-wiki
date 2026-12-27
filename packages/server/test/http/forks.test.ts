@@ -262,8 +262,15 @@ for (const engine of ENGINES) {
       expect(retry.headers.get("Idempotent-Replayed")).toBe("true");
       expect(retry.json.page.id).toBe(first.json.page.id);
       expect(await forksOf(src.page.id)).toBe(1);
-      // The same key with another body is refused, not a second fork.
-      expect((await fork(bob, src.page.id, { version: "1", title: "x" }, key)).status).toBe(422);
+      // The same key with another body (another base, or a title) is refused, not a second fork.
+      await publishAgain(alice, src.page.id, "<p>y</p>");
+      for (const body of [{ version: "2" }, { version: "1", title: "x" }]) {
+        const reused = await fork(bob, src.page.id, body, key);
+        expect(reused.status, reused.text).toBe(422);
+        expect(reused.json.error.code).toBe("idempotency_key_reused");
+        expect(reused.headers.get("Idempotent-Replayed")).toBeNull();
+      }
+      expect(await forksOf(src.page.id)).toBe(1);
       ok(await fork(bob, src.page.id, { version: "1" }), 201);
       expect(await forksOf(src.page.id)).toBe(2);
     });

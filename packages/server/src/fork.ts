@@ -23,9 +23,9 @@ import { denialError, notFound, resolveVersion } from "./http/pages.js";
 import { chooseSlug, type Writer } from "./publish.js";
 import type { Ctx } from "./store/context.js";
 import { appendEvent } from "./store/events.js";
-import { getPage, insertPage, loadPageAccess } from "./store/pages.js";
+import { getPage, insertPage, loadPageAccess, pageAccessMap } from "./store/pages.js";
 import { getPersonalSpace, getSpace, getSpaceByName, spaceRole } from "./store/spaces.js";
-import { appendVersion, getVersion, type Provenance } from "./store/versions.js";
+import { appendVersion, type Provenance } from "./store/versions.js";
 
 export interface ForkInput {
   /** The base; the live version when absent. */
@@ -86,7 +86,7 @@ export async function forkPage(
     : await getPersonalSpace(ctx, w.actor.userId);
   if (!space) {
     throw new AwikiError("not_found", `No space named ${input.spaceName}.`, {
-      hint: "List your spaces with `awiki space ls`.",
+      hint: "List your spaces with `awiki space list`.",
     });
   }
   const role = await spaceRole(ctx, space, w.actor.userId);
@@ -214,19 +214,70 @@ export async function forkSourceJson(
   actor: Actor,
   pageId: string,
 ): Promise<ForkSourceRef | null> {
-  const row = await ctx.q
-    .selectFrom("page_forks")
-    .select(["source_page_id", "source_version_id"])
-    .where("page_id", "=", pageId)
-    .executeTakeFirst();
-  if (!row) return null;
-  const loaded = await loadPageAccess(ctx, actor, row.source_page_id);
-  if (!canSeeForkSource(actor, loaded?.access ?? null) || !loaded) return null;
-  const space = await getSpace(ctx, loaded.page.space_id);
-  const base = await getVersion(ctx, row.source_version_id);
-  if (!space || !base) return null;
-  return {
-    page: { id: loaded.page.id, address: `awiki://${space.name}/${loaded.page.slug}` },
-    version: { id: base.id, number: base.number },
-  };
+  return (await forkSourcesJson(ctx, actor, [pageId])).get(pageId) ?? null;
+}
+
+/** Ids per `… in (…)`. */
+const BATCH = 500;
+
+/**
+ * `forkSourceJson` for a whole list: a fixed number of queries per 500 pages
+ * (lineage, then the sources' access, rows, spaces and bases only if any is a
+ * fork), not several per page. Pages missing from the map show `null`.
+ */
+export async function forkSourcesJson(
+  ctx: Ctx,
+  actor: Actor,
+  pageIds: Iterable<string>,
+): Promise<Map<string, ForkSourceRef>> {
+  const ids = [...new Set(pageIds)];
+  const out = new Map<string, ForkSourceRef>();
+  for (let i = 0; i < ids.length; i += BATCH) {
+    const lineage = await ctx.q
+      .selectFrom("page_forks")
+      .select(["page_id", "source_page_id", "source_version_id"])
+      .where("page_id", "in", ids.slice(i, i + BATCH))
+      .execute();
+    if (lineage.length === 0) continue;
+    const access = await pageAccessMap(
+      ctx,
+      actor,
+      lineage.map((r) => r.source_page_id),
+    );
+    const seen = lineage.filter((r) =>
+      canSeeForkSource(actor, access.get(r.source_page_id) ?? null),
+    );
+    if (seen.length === 0) continue;
+    const sources = await ctx.q
+      .selectFrom("pages as p")
+      .innerJoin("spaces as s", "s.id", "p.space_id")
+      .select(["p.id", "p.slug", "s.name as space"])
+      .where(
+        "p.id",
+        "in",
+        seen.map((r) => r.source_page_id),
+      )
+      .execute();
+    const bases = await ctx.q
+      .selectFrom("versions")
+      .select(["id", "number"])
+      .where(
+        "id",
+        "in",
+        seen.map((r) => r.source_version_id),
+      )
+      .execute();
+    const sourceById = new Map(sources.map((s) => [s.id, s]));
+    const baseById = new Map(bases.map((b) => [b.id, b]));
+    for (const r of seen) {
+      const source = sourceById.get(r.source_page_id);
+      const base = baseById.get(r.source_version_id);
+      if (!source || !base) continue;
+      out.set(r.page_id, {
+        page: { id: source.id, address: `awiki://${source.space}/${source.slug}` },
+        version: { id: base.id, number: base.number },
+      });
+    }
+  }
+  return out;
 }
