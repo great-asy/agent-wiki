@@ -409,6 +409,47 @@ export interface AccessRequestsTable {
   created_at: number;
 }
 
+/**
+ * Where a fork's version 1 came from (0024, §7.10, D55): written with the
+ * fork's page and version 1, never updated, deleted when either page is
+ * purged. Shown as `forked_from` only to callers who can read the source now
+ * (`canSeeForkSource`).
+ */
+export interface PageForksTable {
+  /** The fork. */
+  page_id: string;
+  source_page_id: string;
+  /** The pinned base: a version of `source_page_id`. */
+  source_version_id: string;
+  created_by: string;
+  created_at: number;
+}
+
+/**
+ * A request to take one version of a fork into its source (0024, D55). The
+ * head is pinned; accepting applies exactly the head the reviewer names. At
+ * most one `open` proposal per fork.
+ */
+export interface MergeProposalsTable {
+  id: string;
+  fork_page_id: string;
+  /** The fork's source when the proposal was made. */
+  target_page_id: string;
+  /** A version of the fork. */
+  head_version_id: string;
+  state: "open" | "accepted" | "rejected" | "withdrawn";
+  note: string | null;
+  proposed_by: string;
+  token_id: string | null;
+  closed_by: string | null;
+  closed_note: string | null;
+  closed_at: number | null;
+  /** The target version accepting made or kept; set exactly when `accepted`. */
+  result_version_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
 /** What was indexed for a page (0012, §13.2, D39). */
 export interface SearchPagesTable {
   page_id: string;
@@ -502,6 +543,8 @@ export interface Database {
   reactions: ReactionsTable;
   subscriptions: SubscriptionsTable;
   handoffs: HandoffsTable;
+  page_forks: PageForksTable;
+  merge_proposals: MergeProposalsTable;
   search_pages: SearchPagesTable;
   search_chunks: SearchChunksTable;
   page_refs: PageRefsTable;
@@ -686,6 +729,23 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "created_at",
     "updated_at",
     "expires_at",
+  ],
+  page_forks: ["page_id", "source_page_id", "source_version_id", "created_by", "created_at"],
+  merge_proposals: [
+    "id",
+    "fork_page_id",
+    "target_page_id",
+    "head_version_id",
+    "state",
+    "note",
+    "proposed_by",
+    "token_id",
+    "closed_by",
+    "closed_note",
+    "closed_at",
+    "result_version_id",
+    "created_at",
+    "updated_at",
   ],
   search_pages: ["page_id", "version_id", "slug", "indexer", "indexed_at"],
   search_chunks: ["id", "page_id", "version_id", "ordinal", "heading", "text", "terms"],

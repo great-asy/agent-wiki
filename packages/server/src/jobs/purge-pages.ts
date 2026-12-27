@@ -6,7 +6,9 @@
  * refuse the page row otherwise. Blobs stay until a later GC (§6.2): nothing
  * here touches `blobs`. Rows of other pages are never touched, except the
  * search index's `page_refs` rows that point at a purged page, which would
- * otherwise block the delete; the indexer only writes refs to pages that exist.
+ * otherwise block the delete (the indexer only writes refs to pages that
+ * exist), and the fork rows and merge proposals that name a purged page as
+ * their source or target (D55): its forks stay, as plain pages.
  *
  * Events about a purged page stay until their own 90 days are up: they have no
  * foreign key, and every reader of them checks the page first (hard rule 9),
@@ -155,6 +157,17 @@ async function purgePages(tx: Ctx, ids: string[]): Promise<PurgeCounts> {
   // Read stats (D54): who read it and the daily counts go with the page.
   await q.deleteFrom("page_readers").where("page_id", "in", ids).execute();
   await q.deleteFrom("page_reads").where("page_id", "in", ids).execute();
+
+  // Forks and merge proposals (D55), on either side. A purged source leaves its
+  // forks as plain pages (their own rows stay); proposals go with either page.
+  await q
+    .deleteFrom("merge_proposals")
+    .where((eb) => eb.or([eb("fork_page_id", "in", ids), eb("target_page_id", "in", ids)]))
+    .execute();
+  await q
+    .deleteFrom("page_forks")
+    .where((eb) => eb.or([eb("page_id", "in", ids), eb("source_page_id", "in", ids)]))
+    .execute();
 
   // Review: handoffs name threads and versions; reactions name comments.
   await q.deleteFrom("handoffs").where("page_id", "in", ids).execute();

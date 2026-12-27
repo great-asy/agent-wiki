@@ -10,6 +10,8 @@
  * - `handoffDenial` / `handoffClaimDenial`: handing a thread to an agent, and
  *   claiming or updating that handoff (§11.5). Its states and timing are in
  *   `handoffs.ts`.
+ * - Forks and merge proposals (D55) are in `permissions-forks.ts`, built only
+ *   from the functions here.
  * - The SQL form for lists and search, and the loader that builds `PageAccess`
  *   rows, live in `permissions-sql.ts`; a property test proves they agree with
  *   these functions (D5). Never write permission logic anywhere else.
@@ -105,7 +107,7 @@ const SIGNED_IN_READS_INTERNAL: Record<UserRole, boolean> = {
   visitor: false, // D8: visitors are not "internal"
 };
 
-/** Exported for permissions-sql.ts only. */
+/** Exported for permissions-sql.ts and permissions-forks.ts only. */
 export function hasScope(actor: Actor, scope: TokenScope): boolean {
   if (actor.kind === "anonymous") return true; // anonymous actors have no token to narrow
   return actor.token === null || actor.token.scopes.includes(scope);

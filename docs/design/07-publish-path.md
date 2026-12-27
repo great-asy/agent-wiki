@@ -140,3 +140,31 @@ v0.x has no rich editor. Two browser-side writes still produce versions through 
 - **Accept a suggestion** (v0.5+, §20).
 
 Both carry `via: web` provenance and a base version, so the conflict rule holds for browsers as well.
+
+## 7.10 Forks and merge proposals (v0.7)
+
+Contract: D55; permissions in §12.11; schema `0024_forks`; routes under `forks` in `api/openapi.yaml`.
+
+- **Fork** (`awiki fork <page>[@version]`, `POST /pages/:id/forks`): a new private page owned by the caller, in a space they can create in, whose version 1 is one version of the source (the **base**: the live one by default, or any older one the caller can read). Same body by sha256, kind and title; `base: null`; the caller's provenance. The base is pinned in `page_forks` and never moves. Grants, share links, tokens, comments, handoffs, access requests, subscriptions, folders and links stay behind; assets the base shows stay shown (D44). `html`, `md` and `slides` only. Everything is one transaction, so a refused fork leaves nothing.
+- **Publishing on a fork** is the ordinary path (§7.3) on the fork's own page: it never touches the source.
+- **Lineage** is shown as `forked_from` only to callers who can read the source now; for everyone else the fork looks like any page (§12.11).
+- **Proposal** (`awiki proposal create <fork>`): asks the source (the **target**) to take one version of the fork (the **head**, pinned). The **merge base** is the fork's base, or the head of its last accepted proposal. One open proposal per fork; its head moves only forward.
+- **Accept** is a publish on the target that names both what was reviewed and what it merges onto:
+
+```text
+accept(actor, proposal, { head, base_version, content? }):
+  BEGIN
+  require proposalDecideDenial(actor, target, fork) is null      # canEdit(target)
+  p = SELECT … FROM merge_proposals WHERE id = ? (FOR UPDATE on PG)
+  if p.state != open                → conflict(proposal_state)
+  if p.head != head                 → conflict(stale_head)
+  if target.live != base_version    → conflict(stale_base)          # hard rule 4, no force
+  body = content ?? merge3(mergeBase(p), live, head)               # D15
+  if body has conflicts             → conflict(merge_conflict)
+  v = publish(target, body, base = live, provenance.merge_proposal = p.id)   # §7.3; may be unchanged
+  UPDATE merge_proposals SET state = accepted, result = v … WHERE id = p.id AND state = open
+  insert events(page.published, merge_proposal.updated)
+  COMMIT
+```
+
+Deleting a fork withdraws its open proposal; purging either page removes its lineage rows and proposals (§18.4).

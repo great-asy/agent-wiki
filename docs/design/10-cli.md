@@ -50,6 +50,9 @@ awiki
 ├─ pdf <page> [-o out.pdf] [--version N] [--paper A4] [--landscape]              [0.4]
 ├─ mcp                                                [0.4]  §17.3
 ├─ kb mount <space|folder> <dir> · kb sync [<dir>] · kb ls · kb unmount <dir>     [0.5]  §13.5
+├─ fork <page>[@version] [--space s] [--slug s] [--title t] [--folder "<path>"]   [0.7]  §7.10, D55
+├─ proposal create <fork> [--head N] [--note …] · proposal ls <page> [--as target|fork] [--state s] · proposal show <mp_> [--compare] [--rendered] · proposal pull <mp_> [--merged] [--out f]   [0.7]  D55
+├─ proposal update <mp_> --head N [--note …] · proposal accept <mp_> --head <v> --base <v> [--file f] [--title …] [--note …] · proposal reject <mp_> --head <v> [--note …] · proposal withdraw <mp_>   [0.7]  D55
 ├─ setup skills [--agent claude|codex|cursor|all] [--dry-run] [--link] [--force]   [0.2]  §17.2
 ├─ setup hooks [--agent claude|codex|all] [--dry-run] [--uninstall] · hook session-start   [0.3]  §17.4
 └─ server [--data dir] [--port p] [--content-port p] [--config file]             [0.1]  §18
