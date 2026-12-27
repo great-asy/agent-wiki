@@ -1,13 +1,15 @@
 /**
- * Schedules the hourly `cleanup` job (§4.5). Every instance enqueues the
- * current hour's key (`cleanup:2026-12-25T10`, UTC) on start and then once a
- * minute; the key is unique, so however many instances do it, each hour runs
- * once. A key per hour, not one fixed key, because re-enqueueing a key whose
- * job is `done` or `failed` does nothing (§4.5).
+ * Schedules the hourly `cleanup` and `read_fold` jobs (§4.5, D54). Every
+ * instance enqueues the current hour's keys (`cleanup:2026-12-25T10`,
+ * `read_fold:2026-12-25T10`, UTC) on start and then once a minute; the keys
+ * are unique, so however many instances do it, each hour runs once. A key per
+ * hour, not one fixed key, because re-enqueueing a key whose job is `done` or
+ * `failed` does nothing (§4.5).
  */
 import type { Db } from "../db/connect.js";
 import { type Clock, readCtx } from "../store/tx.js";
 import { CLEANUP_JOB } from "./cleanup.js";
+import { READ_FOLD_JOB } from "./fold-reads.js";
 import { enqueueJob } from "./queue.js";
 
 /** `cleanup:YYYY-MM-DDTHH` for the UTC hour `at` falls in. */
@@ -19,6 +21,18 @@ export function cleanupKey(at: number): string {
 export async function scheduleCleanup(db: Db, clock: Clock): Promise<boolean> {
   const ctx = readCtx(db, clock);
   const { created } = await enqueueJob(ctx, { type: CLEANUP_JOB, key: cleanupKey(ctx.now()) });
+  return created;
+}
+
+/** `read_fold:YYYY-MM-DDTHH` for the UTC hour `at` falls in. */
+export function readFoldKey(at: number): string {
+  return `${READ_FOLD_JOB}:${new Date(at).toISOString().slice(0, 13)}`;
+}
+
+/** Enqueues this hour's read fold (D54); returns whether this call created it. */
+export async function scheduleReadFold(db: Db, clock: Clock): Promise<boolean> {
+  const ctx = readCtx(db, clock);
+  const { created } = await enqueueJob(ctx, { type: READ_FOLD_JOB, key: readFoldKey(ctx.now()) });
   return created;
 }
 
@@ -52,12 +66,19 @@ export class CleanupScheduler {
     this.timer = undefined;
   }
 
-  /** Enqueues this hour's job unless it exists. Never throws. */
+  /** Enqueues this hour's jobs unless they exist. Never throws. */
   async tick(): Promise<void> {
-    try {
-      if (await scheduleCleanup(this.o.db, this.clock)) this.o.onScheduled?.();
-    } catch (err) {
-      this.o.log?.(`jobs: could not schedule cleanup: ${(err as Error).message}`);
+    let created = false;
+    for (const [name, schedule] of [
+      ["cleanup", scheduleCleanup],
+      ["the read fold", scheduleReadFold],
+    ] as const) {
+      try {
+        if (await schedule(this.o.db, this.clock)) created = true;
+      } catch (err) {
+        this.o.log?.(`jobs: could not schedule ${name}: ${(err as Error).message}`);
+      }
     }
+    if (created) this.o.onScheduled?.();
   }
 }

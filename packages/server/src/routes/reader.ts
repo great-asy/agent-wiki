@@ -36,6 +36,7 @@ import { previewTags } from "../http/link-preview.js";
 import { displayOf } from "../http/page-json.js";
 import { parseVersionSelector, resolveVersion } from "../http/pages.js";
 import type { FixedWindowLimiter } from "../http/rate-limit.js";
+import { countRead } from "../http/record-read.js";
 import { askForAccess } from "../http/request-access.js";
 import { requestAccessHtml, requestSentHtml } from "../http/request-access-page.js";
 import { MAX_MESSAGE } from "../http/sharing-args.js";
@@ -167,7 +168,11 @@ export function readerRoutes(
         503,
       );
     }
-    return shellPage(c, deps, loaded.page, loaded.access, version, actor, shell);
+    const res = await shellPage(c, deps, loaded.page, loaded.access, version, actor, shell);
+    // Opening the page in the reader is a read (D54); counted once the shell is
+    // ready, written in the background so the response doesn't wait for it.
+    countRead(c, deps, actor, loaded.page.id);
+    return res;
   });
 
   app.post("/p/:page_id/unlock", async (c) => {

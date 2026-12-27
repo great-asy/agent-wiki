@@ -19,6 +19,7 @@ import { createContentApp } from "../content/app.js";
 import { type Db, openPostgres, openSqlite } from "../db/connect.js";
 import { migrate } from "../db/migrate.js";
 import { OutboxTail } from "../events/tail.js";
+import { ReadRecorder } from "../http/record-read.js";
 import { createApp } from "../index.js";
 import { CleanupScheduler, JobWorker, jobHandlers } from "../jobs/index.js";
 import { Embedder } from "../search/embedder.js";
@@ -118,6 +119,8 @@ export interface ShutdownParts {
   /** Stop listening and wait for open connections (SSE included) to end. */
   servers: Array<() => Promise<void>>;
   indexer: { close(): Promise<void> };
+  /** Counted reads still being written (D54); once the servers are closed no new ones start. */
+  reads?: { close(): Promise<void> };
   jobs: { close(timeoutMs: number): Promise<void> };
   jobShutdownMs: number;
   db: { close(): Promise<void> };
@@ -135,7 +138,7 @@ export async function shutDown(p: ShutdownParts): Promise<void> {
     p.jobs.close(p.jobShutdownMs),
     (async () => {
       await Promise.all(p.servers.map((close) => close()));
-      await p.indexer.close();
+      await Promise.all([p.indexer.close(), p.reads?.close()]);
     })(),
   ]);
   await p.db.close();
@@ -203,7 +206,8 @@ export async function startServer(
     });
     const webhooks = new WebhookWorker({ db, passKey: passKey(config), log });
     const cleanup = new CleanupScheduler({ db, log, onScheduled: () => jobs.wake() });
-    const deps = { db, blobs, config, indexer, ...vectors, ...captions, ...browser };
+    const reads = new ReadRecorder({ db });
+    const deps = { db, blobs, config, indexer, reads, ...vectors, ...captions, ...browser };
     const appFetch = createApp(deps, tail).fetch;
     const contentFetch = createContentApp(deps).fetch;
     let app: ServerType;
@@ -248,6 +252,7 @@ export async function startServer(
         return shutDown({
           servers: opened.map((s) => () => new Promise<void>((r) => s.close(() => r()))),
           indexer,
+          reads,
           jobs: {
             // The browser goes once no job uses it.
             close: async (ms) => {

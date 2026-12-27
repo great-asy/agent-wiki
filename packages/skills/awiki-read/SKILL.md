@@ -34,6 +34,22 @@ awiki read pg_7f3k2m9qx0ab --data --json
 
 You get Markdown made from the page. For a long page read one `--section`; `--data` returns its tables and JSON blocks, which is better for numbers than parsing text. Read a page this way instead of fetching its URL: the URL is an app that needs a browser.
 
+Reading a page with `awiki read` (without `--data` or `--check`) counts as you reading it, once per page per UTC day, like opening it in the browser. A KB mount's syncs don't count.
+
+## Is anyone reading it
+
+```sh
+awiki reads pg_7f3k2m9qx0ab --json
+```
+
+```json
+{ "page": "pg_7f3k2m9qx0ab", "through": "2026-12-26",
+  "last_7_days": { "readers": null, "reads": null },
+  "last_30_days": { "readers": 5, "reads": 10 } }
+```
+
+`readers` are different people; `reads` are reader-days (one per person per UTC day). Both are rounded down to a multiple of 5, so `5` means 5 to 9. A window is `null` in both fields ("not shown") unless 6 or more different people read the page in it on counted days. `null` doesn't mean "few": counts cover finished UTC days up to `through`, never today, so a page published after `through` shows `null` however many people opened it, and so does every page before the server's first hourly count. It doesn't mean "nobody" either. They never say who read a page or when; don't try to work it out from them. Same failures as `awiki read`: exit 5 `not_found` if you can't read the page.
+
 ## Mount a local knowledge base
 
 ```sh

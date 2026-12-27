@@ -1,7 +1,25 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { TABLES } from "../../src/db/schema.js";
-import { type Db, READ_STATS_KEEP_DAYS, readStatsCutoff } from "../../src/index.js";
+import {
+  DAY_MS,
+  type Db,
+  dayOf,
+  exactReadCounts,
+  FOLD_GRACE_MS,
+  foldable,
+  foldDay,
+  MIN_READERS,
+  markFolded,
+  READ_FOLD_MARK_KEY,
+  READ_STATS_KEEP_DAYS,
+  READ_STEP,
+  readCtx,
+  readStatsCutoff,
+  readsThrough,
+  recordRead,
+  shownWindow,
+} from "../../src/index.js";
 import { personalSpace } from "../jobs/cleanup-fixtures.js";
 import { makePage, makeUser } from "./fixtures.js";
 import { ENGINES, useDb } from "./harness.js";
@@ -10,44 +28,30 @@ import { ENGINES, useDb } from "./harness.js";
  * Contract tests for the read-stats tables (0023, D54, §18.4, §18.6), on both
  * engines.
  *
- * REFERENCE QUERIES FOR #192. Nothing in `src/` records or counts reads yet:
- * `countRead`, `fold`, `throughDay`, `answer`, `coReaders` and `cleanupCutoff`
- * below are written in this test file. They pin what the schema must support
- * and what D54 means in numbers (one read per person per page per UTC day,
- * reads as reader-days and readers deduplicated across the window, windows
- * shown whole, the same answer for every caller, rounding, `through`, the
- * fold's grace period and upsert, the co-reading join). #192 (counts) and
- * #193 (co-reading) implement them in the server and should move these tests
- * onto the real code, keeping the cases.
+ * These were the reference queries for #192; they now run the server's code
+ * (`store/read-stats.ts`): `countRead` is `recordRead`, `fold` is `foldDay`,
+ * `answer` is `exactReadCounts` + `shownWindow`, `through` is what
+ * `markFolded` records and `readsThrough` reads back, and `cleanupCutoff` is
+ * `readStatsCutoff`. They pin what D54 means in numbers (one read per person
+ * per page per UTC day, reads as reader-days and readers deduplicated across
+ * the window, windows shown whole, the same answer for every caller,
+ * rounding, `through`, the fold's grace period and upsert). `coReaders` is
+ * still the reference join, for #193.
  */
 
-const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const MIN_MS = 60_000;
 /** Two reads co-occur when their UTC days are at most 6 apart (§13.4). */
 const CO_READ_WINDOW_DAYS = 7;
-/**
- * Different people a window, or a co-read pair, needs, everyone counted, the
- * caller too (D54): the same for every caller, and at least 5 besides any one.
- */
-const MIN_READERS = 6;
-/** Shown numbers are rounded down to a multiple of this (D54). */
-const STEP = 5;
-
-const dayOf = (ms: number) => Math.floor(ms / DAY_MS);
+const STEP = READ_STEP;
 
 /**
- * Reference write path: record that `userId` read the page at `at` (D54).
- * At most one row per person, page and UTC day; a repeat on the same day
- * changes nothing. Returns whether this read added a reader-day.
+ * The write path: record that `userId` read the page at `at` (D54). At most
+ * one row per person, page and UTC day; a repeat on the same day changes
+ * nothing. Returns whether this read added a reader-day.
  */
 async function countRead(db: Db, pageId: string, userId: string, at: number) {
-  const r = await db.kysely
-    .insertInto("page_readers")
-    .values({ page_id: pageId, day: dayOf(at), user_id: userId })
-    .onConflict((oc) => oc.columns(["page_id", "day", "user_id"]).doNothing())
-    .executeTakeFirst();
-  return Number(r.numInsertedOrUpdatedRows ?? 0) > 0;
+  return recordRead({ ...readCtx(db), now: () => at }, pageId, userId);
 }
 
 /** A row as if `userId` read the page on `day`. */
@@ -58,36 +62,27 @@ async function readOn(db: Db, pageId: string, userId: string, day: number) {
     .execute();
 }
 
-/** A day is folded only once it has been over for an hour (D54, §18.6). */
-const FOLD_GRACE_MS = 60 * MIN_MS;
-const foldable = (now: number, day: number) => now >= (day + 1) * DAY_MS + FOLD_GRACE_MS;
-
 /**
- * Reference hourly fold: one `page_reads` row per page for a finished day,
- * recomputed from `page_readers` and upserted, so folding a day again picks
- * up reads written after the first fold (D54, §18.6). The day's `readers` is
- * also its reads: one per person per day.
+ * The hourly fold of one day: one `page_reads` row per page for a finished
+ * day, recomputed from `page_readers` and upserted, so folding a day again
+ * picks up reads written after the first fold (D54, §18.6). The day's
+ * `readers` is also its reads: one per person per day.
  */
 async function fold(db: Db, day: number) {
-  const rows = await db.kysely
-    .selectFrom("page_readers")
-    .select((eb) => ["page_id", eb.fn.countAll<number | string>().as("readers")])
-    .where("day", "=", day)
-    .groupBy("page_id")
-    .execute();
-  for (const r of rows)
-    await db.kysely
-      .insertInto("page_reads")
-      .values({ page_id: r.page_id, day, readers: Number(r.readers) })
-      .onConflict((oc) =>
-        oc.columns(["page_id", "day"]).doUpdateSet({ readers: Number(r.readers) }),
-      )
-      .execute();
+  await foldDay(readCtx(db), day);
 }
 
-/** `through`: the last day that is over and folded; never today (D54). */
-const throughDay = (today: number, lastFolded: number | null) =>
-  lastFolded === null ? null : Math.min(today - 1, lastFolded);
+/**
+ * `through`: the last day that is over and folded; never today (D54). Records
+ * `lastFolded` as the fold does, on a fresh database each call, and reads it
+ * back the way the counts and the cleanup do.
+ */
+async function throughDay(db: Db, today: number, lastFolded: number | null) {
+  await db.kysely.deleteFrom("jobs").where("key", "=", READ_FOLD_MARK_KEY).execute();
+  const ctx = { ...readCtx(db), now: () => today * DAY_MS + 12 * HOUR_MS };
+  if (lastFolded !== null) await markFolded(ctx, lastFolded);
+  return readsThrough(ctx);
+}
 
 /** Cleanup keeps what the 30-day window ending at `through` still needs (§18.4, jobs/cleanup-reads.ts). */
 const cleanupCutoff = (today: number, through: number | null) =>
@@ -99,47 +94,27 @@ type Answer = { last_7_days: Window; last_30_days: Window };
 const step = (n: number) => Math.floor(n / STEP) * STEP;
 
 /**
- * The exact numbers under a window, before the threshold and rounding (D54):
- * `readers` are distinct people across the window (from `page_readers`), and
- * `reads` are reader-days, the sum of each day's `readers` (from `page_reads`).
- * A person who read on 3 of the days is 1 reader and 3 reads.
+ * The exact numbers under the 30-day window ending at `to`, before the
+ * threshold and rounding (D54): `readers` are distinct people across the
+ * window (from `page_readers`), and `reads` are reader-days, the sum of each
+ * day's `readers` (from `page_reads`). A person who read on 3 of the days is
+ * 1 reader and 3 reads. The cases read nothing before `from`, so the 30 days
+ * ending at `to` hold the same rows as `from … to`.
  */
 async function exact(db: Db, pageId: string, from: number, to: number) {
-  const people = await db.kysely
-    .selectFrom("page_readers")
-    .select(sql<number | string>`count(distinct user_id)`.as("readers"))
-    .where("page_id", "=", pageId)
-    .where("day", ">=", from)
-    .where("day", "<=", to)
-    .executeTakeFirstOrThrow();
-  const days = await db.kysely
-    .selectFrom("page_reads")
-    .select((eb) => eb.fn.sum<number | string>("readers").as("reads"))
-    .where("page_id", "=", pageId)
-    .where("day", ">=", from)
-    .where("day", "<=", to)
-    .executeTakeFirstOrThrow();
-  return { readers: Number(people.readers), reads: Number(days.reads ?? 0) };
-}
-
-/** No caller parameter: the answer never depends on who asks (D54). */
-async function window(db: Db, pageId: string, from: number, to: number): Promise<Window> {
-  const n = await exact(db, pageId, from, to);
-  return n.readers >= MIN_READERS
-    ? { readers: step(n.readers), reads: step(n.reads) }
-    : { readers: null, reads: null };
+  expect(to - from).toBeGreaterThanOrEqual(29);
+  return (await exactReadCounts(readCtx(db), pageId, to)).last_30_days;
 }
 
 /**
- * Reference read path for `GET /pages/:id/reads` (D54). The route checks
- * `canRead` for the caller first; past that, the caller plays no part, so
- * `_caller` is taken (as the route has it) and deliberately unused.
+ * The read path for `GET /pages/:id/reads` (D54). The route checks `canRead`
+ * for the caller first; past that, the caller plays no part, so `_caller` is
+ * taken (as the route has it) and deliberately unused: `shownWindow` takes no
+ * caller.
  */
 async function answer(db: Db, pageId: string, _caller: string, through: number): Promise<Answer> {
-  return {
-    last_7_days: await window(db, pageId, through - 6, through),
-    last_30_days: await window(db, pageId, through - 29, through),
-  };
+  const n = await exactReadCounts(readCtx(db), pageId, through);
+  return { last_7_days: shownWindow(n.last_7_days), last_30_days: shownWindow(n.last_30_days) };
 }
 
 /**
@@ -245,7 +220,7 @@ for (const engine of ENGINES) {
       for (const d of [33, 32, 31, 30, 29, 1, 0]) await readOn(db, a, owner, today - d);
 
       // A fold 3 days behind: `through` is today − 3, its window needs today − 32.
-      const late = cleanupCutoff(today, throughDay(today, today - 3));
+      const late = cleanupCutoff(today, await throughDay(db, today, today - 3));
       await db.kysely.deleteFrom("page_readers").where("day", "<", late).execute();
       const kept = await db.kysely
         .selectFrom("page_readers")
@@ -257,8 +232,8 @@ for (const engine of ENGINES) {
 
       // On time, yesterday folded or not: a row goes once its day is before today − 31.
       expect(READ_STATS_KEEP_DAYS).toBe(31);
-      expect(cleanupCutoff(today, throughDay(today, today - 1))).toBe(today - 31);
-      const cutoff = cleanupCutoff(today, throughDay(today, today - 2));
+      expect(cleanupCutoff(today, await throughDay(db, today, today - 1))).toBe(today - 31);
+      const cutoff = cleanupCutoff(today, await throughDay(db, today, today - 2));
       expect(cutoff).toBe(today - 31);
       await db.kysely.deleteFrom("page_readers").where("day", "<", cutoff).execute();
       const left = await db.kysely
@@ -272,12 +247,13 @@ for (const engine of ENGINES) {
       expect(left.filter((r) => r.day >= today - 31 && r.day <= today - 2)).toHaveLength(3);
     });
 
-    it("moves `through` to yesterday only once the fold has written it, never to today", () => {
+    it("moves `through` to yesterday only once the fold has written it, never to today", async () => {
+      const db = t.db();
       const today = 20_813;
-      expect(throughDay(today, null)).toBeNull();
-      expect(throughDay(today, today - 2)).toBe(today - 2); // yesterday not folded yet
-      expect(throughDay(today, today - 1)).toBe(today - 1);
-      expect(throughDay(today, today)).toBe(today - 1); // a fold of today never shows
+      expect(await throughDay(db, today, null)).toBeNull();
+      expect(await throughDay(db, today, today - 2)).toBe(today - 2); // yesterday not folded yet
+      expect(await throughDay(db, today, today - 1)).toBe(today - 1);
+      expect(await throughDay(db, today, today)).toBe(today - 1); // a fold of today never shows
     });
 
     it("hides a whole window, reads too, when fewer than 6 people read the page", async () => {
