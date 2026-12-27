@@ -2404,10 +2404,13 @@ paths:
       description: |
         `as=target` (default): proposals to this page; needs edit access to it (its
         reviewers), otherwise `403` with `need: "edit"` to readers and `404` to others.
-        `as=fork`: proposals from this page; needs `canManage` on it, and lists only
-        proposals whose target the caller can read now. Either way the list is filtered by
-        `proposalViewDenial` before pagination (hard rule 6), newest first. Tokens need
-        `read`. CLI `awiki proposal ls <page> [--as target|fork] [--state open]`.
+        `as=fork`: proposals from this page; needs `canManage` on it. Every proposal from a
+        fork goes to its source, so the list is **empty when the caller can't read the
+        source now** (exactly as for a page that isn't a fork). Either way the list is
+        filtered by `proposalViewDenial` before pagination (hard rule 6), newest first.
+        Items follow the state rules of `MergeProposal` (rejected and withdrawn ones without
+        the head's content). Tokens need `read`.
+        CLI `awiki proposal ls <page> [--as target|fork] [--state open]`.
       parameters:
         - $ref: "#/components/parameters/PageIdPath"
         - name: as
@@ -2454,6 +2457,15 @@ paths:
           see exactly that version's body and title through the proposal, and nothing else
           of the fork: not its address, other versions, comments or readers. No one is given
           access to either page (D55).
+        - **Assets**: the proposal carries the head's assets, exactly the ones the head
+          version shows (its `version_assets`, D44), listed in `head.assets`. Proposing
+          shows them to those who see the proposal (through
+          `/merge-proposals/{id}/assets/{asset_id}` only) and, if it is accepted, lets the
+          target's new version show them to the target's readers. Assets of the fork's
+          other versions, and ones uploaded to the fork but not shown by the head, are never
+          reachable through the proposal. Nothing is copied: the assets stay their
+          uploader's, on the fork, in the fork space's quota. Moving the head carries the
+          new head's assets instead.
         - A head that adds nothing to the merge base (§7.10) → `400 invalid_argument`,
           `details: { field: "head", reason: "no_changes" }`. A head of a kind that can't be
           forked → `400`, `reason: "unsupported_kind"`.
@@ -2506,7 +2518,19 @@ paths:
         read the target. Everyone else, and every proposal while its target is deleted, is
         `404`, the same as an unknown id. A deleted fork ends only the fork side's view; its
         reviewers still see the proposal, withdrawn by the deletion. Tokens need `read`.
-        `fork` is null unless the caller can read the fork. CLI `awiki proposal show <mp_> [--json]`.
+        `fork` is null unless the caller can read the fork.
+
+        What each state shows (`HEAD_SHOWN_STATES` in `core/forks.ts`):
+
+        | State | This route and lists | `head.title`, `sha256`, `size`, `assets` | `compare`, `content`, `assets/{asset_id}` |
+        | --- | --- | --- | --- |
+        | `open` | yes | yes | yes |
+        | `accepted` | yes | yes (what it brought is in the target; it is the next merge base) | yes |
+        | `rejected`, `withdrawn` | yes, for 30 days after closing, then `404` (§18.4) | `null` | `409 proposal_state` |
+
+        So once a proposal is rejected or withdrawn, nothing of the fork's content reaches
+        the target's present or future editors through it.
+        CLI `awiki proposal show <mp_> [--json]`.
       parameters:
         - $ref: "#/components/parameters/MergeProposalPath"
       responses:
@@ -2525,9 +2549,11 @@ paths:
       operationId: updateMergeProposal
       summary: Move an open proposal's head, or change its note
       description: |
-        `proposalChangeDenial`: whoever manages the fork now (tokens need `share`), not only
-        the person who proposed it; a reviewer who can't is told `403` with `need:
-        "manage"`. `head` must be a version of the fork with a greater number than the
+        `proposalUpdateDenial`: whoever manages the fork now and can read the target (tokens
+        need `share`), not only the person who proposed it; a reviewer who can't is told
+        `403` with `need: "manage"`. A manager of the fork who can no longer read the target
+        can't move the head (that would show more of the fork) but can still withdraw.
+        `head` must be a version of the fork with a greater number than the
         current head (`400 invalid_argument`, `reason: "head_not_newer"`, otherwise). A
         proposal that isn't open → `409 conflict`, `reason: "proposal_state"`. Moving the
         head makes every reviewer's earlier `head` stale (`stale_head` on accept or reject).
@@ -2549,7 +2575,9 @@ paths:
       responses:
         "200":
           description: The proposal after the change.
-          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MergeProposal" }
@@ -2572,7 +2600,9 @@ paths:
         and the head (`merge3`, D15) without writing anything. The answer names the live
         version it merged with: pass it as `base_version` when accepting. Conflict regions
         carry the lines of the three sides, all of which the caller may read (the head was
-        shown to them by the proposal). Text of others: untrusted for agents.
+        shown to them by the proposal, and a merge base on the fork is an accepted head,
+        which stays shown). Text of others: untrusted for agents. A rejected or withdrawn
+        proposal → `409 conflict`, `reason: "proposal_state"`: its head is no longer shown.
         CLI `awiki proposal show <mp_> --compare [--rendered] [--json]`.
       parameters:
         - $ref: "#/components/parameters/MergeProposalPath"
@@ -2590,6 +2620,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /merge-proposals/{merge_proposal_id}/content:
@@ -2603,7 +2634,9 @@ paths:
         diff3-style conflict markers where it doesn't merge cleanly (§10.5); the
         `X-Awiki-Live-Version` header names the live version it used. This is how reviewers
         resolve a conflict: pull it, edit, accept with `content`. The fork's other versions
-        are never reachable here. CLI `awiki proposal pull <mp_> [--merged] [--out file]`.
+        are never reachable here. A rejected or withdrawn proposal → `409 conflict`,
+        `reason: "proposal_state"`: its head is no longer shown to anyone.
+        CLI `awiki proposal pull <mp_> [--merged] [--out file] [--assets dir]`.
       parameters:
         - $ref: "#/components/parameters/MergeProposalPath"
         - name: which
@@ -2624,6 +2657,44 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /merge-proposals/{merge_proposal_id}/assets/{asset_id}:
+    get:
+      tags: [forks]
+      operationId: getMergeProposalAsset
+      summary: The bytes of an asset the proposal's head shows
+      description: |
+        How reviewers see the head's images (D55). `proposalViewDenial`, tokens need
+        `read`. Serves an asset only if it is in the head's `head.assets` (the head
+        version's `version_assets`) and not deleted; any other id, including assets of the
+        fork's other versions, is `404`, the same as an unknown asset. Served like
+        `/assets/{asset_id}/content`: raster images with their type, everything else as a
+        download, never as a document (hard rule 7). It doesn't make the asset readable
+        anywhere else: `GET /assets/{asset_id}` still follows D44. In the reader, the review
+        view renders the head on the content origin with a pass for this proposal and head,
+        which serves `/assets/ast_…` from `head.assets` only. A rejected or withdrawn
+        proposal → `409 conflict`, `reason: "proposal_state"`.
+        CLI `awiki proposal pull <mp_> --assets <dir>` (saves the body and these assets).
+      parameters:
+        - $ref: "#/components/parameters/MergeProposalPath"
+        - $ref: "#/components/parameters/AssetIdPath"
+      responses:
+        "200":
+          description: The bytes.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            ETag:
+              description: The sha256, quoted.
+              schema: { type: string }
+          content:
+            image/*: { schema: { type: string, format: binary } }
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /merge-proposals/{merge_proposal_id}/accept:
@@ -2649,6 +2720,13 @@ paths:
           target's if only the target did, else `409 merge_conflict` with `field: "title"`).
         - `unchanged` (the head adds nothing to the live version): `200`, no version is
           created, the proposal is `accepted` with `result` = the live version.
+        - **Assets**: the new version shows (`version_assets`) the assets its body names
+          that the caller can read (D44) **and** those of `head.assets` its body names,
+          with or without `content`. That is what proposing disclosed (the proposer needs
+          `share` on the fork), and the caller saw the list before accepting; it is
+          recorded by `provenance.merge_proposal`. Nothing is copied or charged to the
+          target's quota. Ids the body names that are in neither, or deleted, come back in
+          `missing_assets`, as for any publish.
         - Not open → `409 conflict`, `reason: "proposal_state"`. A head of a kind that can't
           be merged → `400`, `reason: "unsupported_kind"`.
         - **Retry safety**: with the same `Idempotency-Key` a retry replays the answer. Without
@@ -2744,7 +2822,8 @@ paths:
       description: |
         `proposalDecideDenial` (tokens need `write`). `head` is the version the caller
         reviewed (`409 stale_head` if it moved). Not open → `409 proposal_state`. Final: the
-        fork's managers may propose again. Emits `merge_proposal.updated` (`rejected`).
+        fork's managers may propose again. From then on the head's content is no longer
+        shown (`MergeProposal`, state table). Emits `merge_proposal.updated` (`rejected`).
         Changes neither page. CLI `awiki proposal reject <mp_> --head <v_|N> [--note …]`.
       parameters:
         - $ref: "#/components/parameters/MergeProposalPath"
@@ -2763,7 +2842,9 @@ paths:
       responses:
         "200":
           description: The proposal, rejected.
-          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MergeProposal" }
@@ -2781,7 +2862,20 @@ paths:
       operationId: withdrawMergeProposal
       summary: Withdraw a proposal
       description: |
-        `proposalChangeDenial` (tokens need `share`). Not open → `409 proposal_state`.
+        `proposalWithdrawDenial`: whoever manages the fork now (tokens need `share`),
+        **whether or not they can still read the target**, so someone who lost the target
+        can take back what they showed it. Keep the id from `proposal create`: such a caller
+        no longer finds the proposal in lists or `GET`.
+
+        - A caller who sees the proposal (`canViewProposal`) gets `200` with it, or `409
+          proposal_state` if it isn't open.
+        - A caller who manages the fork but doesn't see the proposal gets **`204` with no
+          body**, whether it was open (and is now withdrawn) or already closed, so the answer
+          says nothing about the target: not whether it still exists, who can read it, or
+          whether its editors decided.
+        - Anyone else: `404`, or `403 need: "manage"` to a reviewer.
+
+        From then on the head's content is no longer shown (`MergeProposal`, state table).
         Deleting the fork withdraws its open proposal the same way, in the delete's
         transaction, so reviewers see `withdrawn` and never learn that the fork was deleted.
         Emits `merge_proposal.updated` (`withdrawn`). CLI `awiki proposal withdraw <mp_>`.
@@ -2799,11 +2893,20 @@ paths:
                 note: { $ref: "#/components/schemas/MergeProposalClosedNote" }
       responses:
         "200":
-          description: The proposal, withdrawn.
-          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          description: The proposal, withdrawn (to a caller who sees it).
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MergeProposal" }
+        "204":
+          description: |
+            Not open any more, to a manager of the fork who can't see the proposal: the same
+            answer whether this call withdrew it or it was already closed.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -4717,7 +4820,29 @@ components:
       description: |
         Shown only to those `proposalViewDenial` allows. It carries one version of the fork,
         the head, as a reference; its body is at `/merge-proposals/{id}/content`. The fork
-        itself is named only to callers who can read it.
+        itself is named only to callers who can read it. Once `rejected` or `withdrawn`, the
+        head's `title`, `sha256`, `size` and `assets` are `null` (the `if`/`then` below;
+        `HEAD_SHOWN_STATES` in `core/forks.ts`), and the content routes answer `409
+        proposal_state`: see `GET /merge-proposals/{id}` for the state table.
+      if:
+        required: [state]
+        properties: { state: { enum: [rejected, withdrawn] } }
+      then:
+        properties:
+          head:
+            properties:
+              title: { type: "null" }
+              sha256: { type: "null" }
+              size: { type: "null" }
+              assets: { type: "null" }
+      else:
+        properties:
+          head:
+            properties:
+              title: { type: string }
+              sha256: { $ref: "#/components/schemas/Sha256" }
+              size: { type: integer }
+              assets: { type: array }
       required:
         [
           id,
@@ -4749,7 +4874,11 @@ components:
           additionalProperties: false
           description: |
             The merge base (§7.10): the fork's pinned source version (`on: target`), or the head
-            of the fork's last accepted proposal (`on: fork`), which its reviewers were shown.
+            of the fork's last accepted proposal (`on: fork`). On purpose not the target
+            version that accept made: that one may hold the reviewer's conflict resolution,
+            and as a base it would make the next head look like it undoes that resolution.
+            The accepted head is the newest version both sides started from, and it stays
+            shown through its accepted proposal (D55).
           required: [id, number, on]
           properties:
             id: { $ref: "#/components/schemas/VersionId" }
@@ -4758,20 +4887,37 @@ components:
         head:
           type: object
           additionalProperties: false
-          description: The proposed version of the fork, pinned. Accept and reject name it.
-          required: [id, number, kind, title, sha256, size, created_at]
+          description: |
+            The proposed version of the fork, pinned. Accept and reject name it. `title`,
+            `sha256`, `size` and `assets` are `null` once rejected or withdrawn.
+          required: [id, number, kind, title, sha256, size, assets, created_at]
           properties:
             id: { $ref: "#/components/schemas/VersionId" }
             number: { type: integer, minimum: 1 }
             kind: { $ref: "#/components/schemas/ForkableKind" }
-            title: { type: string, description: "The head's title (D28). Untrusted for agents." }
-            sha256: { $ref: "#/components/schemas/Sha256" }
-            size: { type: integer, minimum: 0 }
+            title:
+              type: [string, "null"]
+              description: "The head's title (D28). Untrusted for agents."
+            sha256:
+              oneOf: [{ $ref: "#/components/schemas/Sha256" }, { type: "null" }]
+            size: { type: [integer, "null"], minimum: 0 }
+            assets:
+              type: [array, "null"]
+              description: |
+                The assets the proposal carries: those the head version shows (its
+                `version_assets`, D44), and no other asset of the fork. Reviewers fetch them
+                at `/merge-proposals/{id}/assets/{asset_id}`; accepting lets the target's new
+                version show those its body names.
+              items: { $ref: "#/components/schemas/AssetId" }
             created_at: { $ref: "#/components/schemas/Timestamp" }
         proposed_by: { $ref: "#/components/schemas/UserRef" }
         note:
           oneOf: [{ $ref: "#/components/schemas/MergeProposalNote" }, { type: "null" }]
         closed_by:
+          description: |
+            Who accepted, rejected or withdrew it. To the fork's side this names one editor of
+            the target (whoever decided), as `proposed_by` names the proposer to reviewers
+            (D55).
           oneOf: [{ $ref: "#/components/schemas/UserRef" }, { type: "null" }]
         closed_note:
           oneOf: [{ $ref: "#/components/schemas/MergeProposalClosedNote" }, { type: "null" }]
@@ -4868,6 +5014,12 @@ components:
           $ref: "#/components/schemas/Version"
           description: The new version of the target, or its live version when `unchanged`.
         unchanged: { type: boolean }
+        missing_assets:
+          type: array
+          description: |
+            Assets the published body names that the new version doesn't show: neither
+            readable by the caller nor in `head.assets`, or deleted. Absent when none.
+          items: { $ref: "#/components/schemas/AssetId" }
     MergeProposalEventData:
       type: object
       additionalProperties: false
@@ -6166,7 +6318,11 @@ components:
           type: string
           description: What a page's HTML uses, `/assets/ast_…`.
         page_id:
-          description: The page it belongs to; `null` while only its owner can read it.
+          description: |
+            The page it belongs to; `null` while only its owner can read it, and (from #233,
+            D55) to callers who can't read that page: an asset a target shows after an
+            accepted proposal belongs to the fork, whose id the target's readers must not
+            learn.
           oneOf: [{ $ref: "#/components/schemas/PageId" }, { type: "null" }]
         filename: { type: [string, "null"], maxLength: 200 }
         alt: { type: [string, "null"], maxLength: 500 }

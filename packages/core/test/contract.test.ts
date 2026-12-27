@@ -2,16 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { ERROR_EXIT, ERROR_RETRYABLE, ERROR_STATUS, type ErrorCode } from "../src/errors.js";
-import {
-  FORKABLE_KINDS,
-  MERGE_PROPOSAL_CLOSED_NOTE_MAX,
-  MERGE_PROPOSAL_NOTE_MAX,
-  MERGE_PROPOSAL_STATES,
-  MERGE_STATUSES,
-} from "../src/forks.js";
-import { ID_PREFIXES } from "../src/ids.js";
 
 // Keeps the three error lists in sync: core/errors.ts, api/openapi.yaml, docs/errors.md.
+// The fork and merge proposal contract (D55) is in contract-forks.test.ts.
 
 const root = new URL("../../../", import.meta.url);
 const spec = parse(readFileSync(new URL("api/openapi.yaml", root), "utf8"));
@@ -192,6 +185,7 @@ describe("route contract", () => {
     "PATCH /merge-proposals/{merge_proposal_id}",
     "GET /merge-proposals/{merge_proposal_id}/compare",
     "GET /merge-proposals/{merge_proposal_id}/content",
+    "GET /merge-proposals/{merge_proposal_id}/assets/{asset_id}",
     "POST /merge-proposals/{merge_proposal_id}/accept",
     "POST /merge-proposals/{merge_proposal_id}/reject",
     "POST /merge-proposals/{merge_proposal_id}/withdraw",
@@ -529,153 +523,5 @@ describe("read stats contract (D54)", () => {
     expect(items.then).toEqual({
       properties: { detail: { const: "read together within 7 days" } },
     });
-  });
-});
-
-describe("fork and merge proposal contract (D55)", () => {
-  const schemas = spec.components.schemas;
-  const paths = spec.paths;
-  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
-  const flat = (t: string) => t.replace(/\s+/g, " ");
-  const migration = readFileSync(
-    new URL("packages/server/migrations/0024_forks.sql", root),
-    "utf8",
-  );
-  const forkOps: [string, { description: string; parameters?: { $ref?: string }[] }][] = [
-    ["POST /pages/{page_id}/forks", paths["/pages/{page_id}/forks"].post],
-    ["GET /pages/{page_id}/merge-proposals", paths["/pages/{page_id}/merge-proposals"].get],
-    ["POST /pages/{page_id}/merge-proposals", paths["/pages/{page_id}/merge-proposals"].post],
-    ["GET /merge-proposals/{id}", paths["/merge-proposals/{merge_proposal_id}"].get],
-    ["PATCH /merge-proposals/{id}", paths["/merge-proposals/{merge_proposal_id}"].patch],
-    ["GET …/compare", paths["/merge-proposals/{merge_proposal_id}/compare"].get],
-    ["GET …/content", paths["/merge-proposals/{merge_proposal_id}/content"].get],
-    ["POST …/accept", paths["/merge-proposals/{merge_proposal_id}/accept"].post],
-    ["POST …/reject", paths["/merge-proposals/{merge_proposal_id}/reject"].post],
-    ["POST …/withdraw", paths["/merge-proposals/{merge_proposal_id}/withdraw"].post],
-  ];
-
-  it("agrees with core and the migration on states, kinds, statuses, limits and the id", () => {
-    expect(schemas.MergeProposalState.enum).toEqual([...MERGE_PROPOSAL_STATES]);
-    expect(schemas.ForkableKind.enum).toEqual([...FORKABLE_KINDS]);
-    expect(schemas.MergeComparison.properties.status.enum).toEqual([...MERGE_STATUSES]);
-    expect(schemas.MergeProposalNote.maxLength).toBe(MERGE_PROPOSAL_NOTE_MAX);
-    expect(schemas.MergeProposalClosedNote.maxLength).toBe(MERGE_PROPOSAL_CLOSED_NOTE_MAX);
-    expect(schemas.MergeProposalId.pattern).toBe(
-      `^${ID_PREFIXES.merge_proposal}_[0-9a-hjkmnp-tv-z]{12}$`,
-    );
-    const check = /state\s+TEXT NOT NULL CHECK \(state IN \(([^)]*)\)\)/.exec(migration)?.[1];
-    expect(check?.split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual([
-      ...MERGE_PROPOSAL_STATES,
-    ]);
-    expect(migration).toContain("CREATE UNIQUE INDEX merge_proposals_open");
-  });
-
-  it("names a CLI command for every operation, and takes an idempotency key on every write", () => {
-    for (const [name, op] of forkOps) {
-      expect(op.description, name).toMatch(/CLI `awiki (fork|proposal) /);
-    }
-    for (const [name, op] of forkOps.filter(([n]) => /^(POST|PATCH)/.test(n))) {
-      expect(op.parameters, name).toContainEqual({
-        $ref: "#/components/parameters/IdempotencyKey",
-      });
-    }
-  });
-
-  it("creates a private fork: no visibility, grants or sharing in the request", () => {
-    const req = schemas.CreateForkRequest;
-    expect(req.additionalProperties).toBe(false);
-    expect(Object.keys(req.properties).sort()).toEqual(
-      ["folder", "provenance", "slug", "space", "title", "version"].sort(),
-    );
-    const d = flat(paths["/pages/{page_id}/forks"].post.description);
-    expect(d).toContain("new private page");
-    for (const left of ["grants", "share links", "tokens", "comments", "handoffs"])
-      expect(d).toContain(left);
-    expect(d).toContain("leaves nothing behind");
-    expect(d).toContain('"unsupported_kind"');
-    expect(schemas.ForkResult.required).toEqual(["page", "version", "forked_from"]);
-  });
-
-  it("shows a fork's source only to readers of the source, and nowhere else", () => {
-    const page = schemas.Page.properties;
-    expect(page.forked_from).toMatchObject(ref("ForkSourceOrNull"));
-    expect(schemas.ForkSourceOrNull.oneOf).toEqual([ref("ForkSource"), { type: "null" }]);
-    expect(flat(page.forked_from.description)).toContain(
-      "whenever the caller can't read the source",
-    );
-    // The source is never in version provenance, events or notifications.
-    const prov = Object.keys(schemas.Provenance.properties);
-    for (const k of prov) expect(k).not.toMatch(/fork|source_page|upstream/);
-    expect(schemas.Provenance.properties.merge_proposal).toMatchObject({
-      ...ref("MergeProposalId"),
-      readOnly: true,
-    });
-    for (const s of ["PageEventData", "Notification"])
-      for (const k of Object.keys(schemas[s].properties)) expect(k, s).not.toMatch(/fork|source/);
-    expect(schemas.Notification.properties.kind.enum).not.toContain("forked");
-  });
-
-  it("keeps the fork out of proposal events and names it in a proposal only when readable", () => {
-    const data = schemas.MergeProposalEventData;
-    expect(data.additionalProperties).toBe(false);
-    expect(Object.keys(data.properties).sort()).toEqual(
-      ["head", "page", "proposal", "result", "state"].sort(),
-    );
-    expect(flat(data.description)).toContain("never the fork's id, a title, a body or a note");
-    expect(schemas.Event.properties.data.oneOf).toContainEqual(ref("MergeProposalEventData"));
-    expect(schemas.EventType.enum).toEqual(
-      expect.arrayContaining(["merge_proposal.created", "merge_proposal.updated"]),
-    );
-    expect(schemas.EventType.enum.filter((t: string) => t.includes("fork"))).toEqual([]);
-    const p = schemas.MergeProposal;
-    expect(p.additionalProperties).toBe(false);
-    expect(p.properties.fork.oneOf).toEqual([ref("PageLocator"), { type: "null" }]);
-    expect(Object.keys(p.properties.head.properties)).not.toContain("page");
-    expect(p.properties.head.additionalProperties).toBe(false);
-  });
-
-  it("accepts only the reviewed head onto the version the reviewer saw, without force", () => {
-    const req = schemas.AcceptMergeProposalRequest;
-    expect(req.required).toEqual(["head", "base_version"]);
-    expect(req.additionalProperties).toBe(false);
-    expect(req.properties).not.toHaveProperty("force");
-    const reject = paths["/merge-proposals/{merge_proposal_id}/reject"].post;
-    expect(reject.requestBody.content["application/json"].schema.required).toEqual(["head"]);
-    const d = flat(paths["/merge-proposals/{merge_proposal_id}/accept"].post.description);
-    for (const reason of ["stale_head", "stale_base", "merge_conflict", "proposal_state"])
-      expect(d).toContain(reason);
-    expect(d).toContain("There is no `force`");
-    expect(d).toContain("never a second version");
-    expect(d).toContain("It names neither the fork nor the proposer");
-    const examples =
-      paths["/merge-proposals/{merge_proposal_id}/accept"].post.responses["409"].content[
-        "application/json"
-      ].examples;
-    expect(examples.stale_head.value.error.details.reason).toBe("stale_head");
-    expect(examples.merge_conflict.value.error.details.conflicts).toBeGreaterThan(0);
-  });
-
-  it("lists the new conflict reasons in the spec and in docs/errors.md", () => {
-    const reasons = [
-      "fork_source_unavailable",
-      "proposal_open",
-      "proposal_state",
-      "stale_head",
-      "merge_conflict",
-    ];
-    expect(schemas.ConflictDetails.properties.reason.enum).toEqual(expect.arrayContaining(reasons));
-    for (const r of reasons) expect(errorsDoc).toContain(`| \`${r}\` |`);
-    // A conflict count, never the conflicting text.
-    expect(schemas.ConflictDetails.properties.conflicts.type).toBe("integer");
-  });
-
-  it("says that no proposal grants access, and hides proposals as 404", () => {
-    const create = flat(paths["/pages/{page_id}/merge-proposals"].post.description);
-    expect(create).toContain("No one is given access to either page");
-    expect(create).toContain('"fork_source_unavailable"');
-    const get = flat(paths["/merge-proposals/{merge_proposal_id}"].get.description);
-    expect(get).toContain("the same as an unknown id");
-    const withdraw = flat(paths["/merge-proposals/{merge_proposal_id}/withdraw"].post.description);
-    expect(withdraw).toContain("never learn that the fork was deleted");
   });
 });

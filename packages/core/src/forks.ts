@@ -30,6 +30,32 @@ export const MERGE_PROPOSAL_STATES = ["open", "accepted", "rejected", "withdrawn
 export type MergeProposalState = (typeof MERGE_PROPOSAL_STATES)[number];
 
 /**
+ * States in which a proposal still shows its head's content (D55): the head's
+ * title, hash, size and assets in `GET`, and the `compare`, `content` and
+ * `assets` routes. Once rejected or withdrawn, the fork's content is no longer
+ * shown to anyone through the proposal (those routes answer `409
+ * proposal_state`); an accepted head stays, since what it brought is in the
+ * target already and it is the next proposal's merge base.
+ */
+export const HEAD_SHOWN_STATES = [
+  "open",
+  "accepted",
+] as const satisfies readonly MergeProposalState[];
+
+export function showsHead(state: MergeProposalState): boolean {
+  return (HEAD_SHOWN_STATES as readonly string[]).includes(state);
+}
+
+/**
+ * Rejected and withdrawn proposals are deleted this long after they closed
+ * (§18.4): the same 30 days a deleted page waits in the trash, so a proposal
+ * withdrawn by deleting its fork and later gone with the fork's purge looks the
+ * same as one withdrawn by hand (D55). Accepted proposals are kept while both
+ * pages exist: the newest one is the fork's merge base.
+ */
+export const CLOSED_PROPOSAL_RETENTION_DAYS = 30;
+
+/**
  * How a proposal's head would merge into the target's live version now
  * (`GET /merge-proposals/{id}/compare`):
  *

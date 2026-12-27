@@ -89,7 +89,7 @@ awiki server verify --database-url "$DATABASE_URL" --blobs "s3://bucket/blobs?en
 | App file uploads (who sent which file) | 7 days; a file no page has by then must be sent again (blobs stay until GC) |
 | Passes | Not stored (stateless) |
 | Handoffs | Finished ones 90 days; a purged page's handoffs are deleted with it |
-| Fork lineage and merge proposals (v0.7, D55) | Forever, unless a page they name is purged: purging either page deletes its `page_forks` rows on both sides (its forks stay, as plain pages) and every proposal from or to it |
+| Fork lineage and merge proposals (v0.7, D55) | Lineage, open and accepted proposals: forever, unless a page they name is purged: purging either page deletes its `page_forks` rows on both sides (its forks stay, as plain pages) and every proposal from or to it. Rejected and withdrawn proposals: 30 days after `closed_at` (`CLOSED_PROPOSAL_RETENTION_DAYS`, the same as soft-deleted pages, so a fork's deletion and a withdrawal by hand look alike), then deleted by the cleanup (from #233, which first writes proposals) |
 | Events | 90 days. Drop and log expired outbox rows even for a stalled webhook. Individual deliveries have a 24-hour retry window (D53). |
 | Sessions | until expiry (then deleted) |
 | Jobs | `done` 7 days, `failed` 30 days after their last update |

@@ -64,19 +64,23 @@ export function canSeeForkSource(actor: Actor, source: PageAccess | null): boole
 
 /**
  * Why `actor` may not see a merge proposal from `fork` to `target`, or null.
- * This also decides its comparison, its head's content, its events and its
- * notifications. Two kinds of people see it:
+ * This also decides its comparison, its head's content and assets, its events
+ * and its notifications (what is shown in which state is `showsHead` in
+ * `forks.ts`). Two kinds of people see it:
  *
- * - **Reviewers**: whoever may edit the target (edit or manage, before token
- *   scopes). Readers of the target who can't edit it don't see proposals, so a
- *   proposal shows the fork's head to no wider audience than could publish it.
+ * - **Reviewers**: whoever may edit the target (`accessLevel` edit or manage,
+ *   before token scopes). Readers of the target who can't edit it don't see
+ *   proposals, so a proposal shows the fork's head to no wider audience than
+ *   could publish it. That audience is whatever `canEdit` says, including its
+ *   wide cases: on an internal or public target with `link_edit`, every
+ *   signed-in member who can read it; and deployment admins, everywhere.
  * - **The fork's side**: whoever may manage the fork and can read both pages.
  *
- * Either way the target must be readable now (live, in the token's space, not
- * behind a password). A token needs `read`. Everything else is `not_found`,
- * also for a deleted target. A deleted fork only ends the fork side's view:
- * reviewers keep seeing the proposal (withdrawn by the deletion), so they never
- * learn that the fork was deleted.
+ * Either way the target must be readable now (live, in the token's space, and
+ * for a password page unlocked or readable without it). A token needs `read`.
+ * Everything else is `not_found`, also for a deleted target. A deleted fork
+ * only ends the fork side's view: reviewers keep seeing the proposal
+ * (withdrawn by the deletion), so they never learn that the fork was deleted.
  */
 export function proposalViewDenial(
   actor: Actor,
@@ -106,13 +110,18 @@ export function proposeDenial(actor: Actor, fork: PageAccess): Denial | null {
   return manageDenial(actor, fork, "share");
 }
 
+const isScope = (d: Denial): boolean => d.code === "forbidden" && d.reason === "scope";
+
 /**
- * Why `actor` may not move the head of, or withdraw, a proposal, or null: they
- * must see it, and pass `proposeDenial` on the fork now (not only be the person
- * who proposed it). A reviewer who can't manage the fork is told `forbidden`
- * with `need: "manage"`, never whether they can read the fork.
+ * Why `actor` may not move the head of a proposal or change its note
+ * (`PATCH`), or null: they must see it, and pass `proposeDenial` on the fork
+ * now (not only be the person who proposed it). Seeing it needs `canRead` on
+ * the target, as proposing does: moving the head shows more of the fork, so
+ * someone who has lost the target can't. A reviewer who can't manage the fork
+ * is told `forbidden` with `need: "manage"`, never whether they can read the
+ * fork.
  */
-export function proposalChangeDenial(
+export function proposalUpdateDenial(
   actor: Actor,
   target: PageAccess,
   fork: PageAccess | null,
@@ -122,7 +131,35 @@ export function proposalChangeDenial(
   if (fork === null) return { code: "forbidden", need: "manage" };
   const manage = proposeDenial(actor, fork);
   if (manage === null) return null;
-  if (manage.code === "forbidden" && manage.reason === "scope") return manage;
+  if (isScope(manage)) return manage;
+  return { code: "forbidden", need: "manage" };
+}
+
+/**
+ * Why `actor` may not withdraw a proposal, or null. Whoever passes
+ * `proposeDenial` on the fork now may withdraw it **without** being able to
+ * read the target: someone who lost the target (or whose target was deleted)
+ * can still take back what they showed it. A token of such a manager that
+ * lacks `share` is told so; that says nothing about the target. Anyone else
+ * must see the proposal, and is then told `forbidden` with `need: "manage"`;
+ * not seeing it is `not_found`.
+ *
+ * Withdrawing must not tell a caller who can't see the proposal
+ * (`canViewProposal` false) anything about the target, so the route answers
+ * them `204` with no body, whether the proposal was open (and is now
+ * withdrawn) or had already been closed; callers who see it get the proposal.
+ */
+export function proposalWithdrawDenial(
+  actor: Actor,
+  target: PageAccess,
+  fork: PageAccess | null,
+): Denial | null {
+  if (fork !== null) {
+    const manage = proposeDenial(actor, fork);
+    if (manage === null || isScope(manage)) return manage;
+  }
+  const view = proposalViewDenial(actor, target, fork);
+  if (view) return view;
   return { code: "forbidden", need: "manage" };
 }
 

@@ -148,7 +148,10 @@ Contract: D55; permissions in §12.11; schema `0024_forks`; routes under `forks`
 - **Fork** (`awiki fork <page>[@version]`, `POST /pages/:id/forks`): a new private page owned by the caller, in a space they can create in, whose version 1 is one version of the source (the **base**: the live one by default, or any older one the caller can read). Same body by sha256, kind and title; `base: null`; the caller's provenance. The base is pinned in `page_forks` and never moves. Grants, share links, tokens, comments, handoffs, access requests, subscriptions, folders and links stay behind; assets the base shows stay shown (D44). `html`, `md` and `slides` only. Everything is one transaction, so a refused fork leaves nothing.
 - **Publishing on a fork** is the ordinary path (§7.3) on the fork's own page: it never touches the source.
 - **Lineage** is shown as `forked_from` only to callers who can read the source now; for everyone else the fork looks like any page (§12.11).
-- **Proposal** (`awiki proposal create <fork>`): asks the source (the **target**) to take one version of the fork (the **head**, pinned). The **merge base** is the fork's base, or the head of its last accepted proposal. One open proposal per fork; its head moves only forward.
+- **Proposal** (`awiki proposal create <fork>`): asks the source (the **target**, always the fork's own source, enforced by a foreign key to `page_forks`) to take one version of the fork (the **head**, pinned). The **merge base** is the fork's base, or the head of its last accepted proposal: the newest version both sides started from, on purpose not the target version that accept made (which may hold the reviewer's resolution; as a base it would make the next head undo it, D55). One open proposal per fork; its head moves only forward.
+- **Assets**: a proposal carries the assets its head version shows (`head.assets`, its `version_assets`) and no other asset of the fork. Reviewers see them through `GET /merge-proposals/:id/assets/:asset` and, in the reader, through a content-origin pass for the proposal and head that serves only those. Accepting lets the new target version show those its body names, besides what the accepter can read (D44); nothing is copied or charged to the target's quota.
+- **What a closed proposal shows**: open and accepted proposals show the head (title, hash, size, assets, `compare`, `content`). Rejected and withdrawn ones keep only their metadata: the head's content routes answer `409 proposal_state`, and the proposal itself is deleted 30 days after it closed, as long as a deleted fork waits to be purged (§18.4).
+- **Withdraw** needs only `canManage(fork, "share")`: a fork manager who lost the target can still withdraw, and is answered `204` with nothing about the target (§12.11).
 - **Accept** is a publish on the target that names both what was reviewed and what it merges onto:
 
 ```text
@@ -161,10 +164,11 @@ accept(actor, proposal, { head, base_version, content? }):
   if target.live != base_version    → conflict(stale_base)          # hard rule 4, no force
   body = content ?? merge3(mergeBase(p), live, head)               # D15
   if body has conflicts             → conflict(merge_conflict)
-  v = publish(target, body, base = live, provenance.merge_proposal = p.id)   # §7.3; may be unchanged
+  v = publish(target, body, base = live, provenance.merge_proposal = p.id,   # §7.3; may be unchanged
+              also_show = assets of head(p) that body names)               # D44 + carried assets
   UPDATE merge_proposals SET state = accepted, result = v … WHERE id = p.id AND state = open
   insert events(page.published, merge_proposal.updated)
   COMMIT
 ```
 
-Deleting a fork withdraws its open proposal; purging either page removes its lineage rows and proposals (§18.4).
+Deleting a fork withdraws its open proposal; purging either page removes its lineage rows and proposals (§18.4). An accepted proposal is kept until then, so a reviewer who kept its id learns, at least 30 days after the fork was deleted, that the fork is gone for good, and nothing else about it (D55).

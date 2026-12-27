@@ -72,7 +72,7 @@ Unexpected server errors are always `internal` with a generic message; stack tra
 | `access_request_decided` | `request: { id, state }` | `awiki access pending` |
 | `fork_source_unavailable` | — (the same answer whether the page isn't a fork, or its source was deleted, purged or can't be read by the caller, D55) | `awiki get <page>` |
 | `proposal_open` | `proposal: { id, state }` (the fork's open proposal) | `awiki proposal update <mp_> --head <N>` |
-| `proposal_state` | `proposal: { id, state, result? }` (it is no longer open; `result` when accepted) | `awiki proposal show <mp_>` |
+| `proposal_state` | `proposal: { id, state, result? }` (it is no longer open; `result` when accepted). Also the answer of `compare`, `content` and the head's assets once it is rejected or withdrawn: its head is no longer shown | `awiki proposal show <mp_>` |
 | `stale_head` | `proposal: { id, state }`, `head: VersionRef` (the head now) | `awiki proposal show <mp_> --compare` |
 | `merge_conflict` | `proposal: { id, state }`, `conflicts` (a count, never text), `live: VersionRef`, `field?: "body" \| "title" \| "kind"` | `awiki proposal pull <mp_> --merged --out <file>`, `awiki proposal accept <mp_> --head <v> --base <v> --file <file>` |
 

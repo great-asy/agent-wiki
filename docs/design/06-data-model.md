@@ -349,7 +349,7 @@ CREATE TABLE blob_uploads (                      -- files are sent ahead of the 
 
 ### Forks and merge proposals (v0.7)
 
-`0024_forks` (D55, §7.10): `page_forks (page_id, source_page_id, source_version_id, created_by, created_at)`, one immutable row per fork whose base is a version of its source (composite foreign key to `versions (page_id, id)`); `merge_proposals` (`mp_…`) with a pinned `head_version_id` of the fork, `state` in `open | accepted | rejected | withdrawn`, `result_version_id` of the target exactly when accepted, and at most one open proposal per fork (partial unique index). Neither table grants access; both go with either page on purge.
+`0024_forks` (D55, §7.10): `page_forks (page_id, source_page_id, source_version_id, created_by, created_at)`, one immutable row per fork whose base is a version of its source (composite foreign key to `versions (page_id, id)`); `merge_proposals` (`mp_…`) with a pinned `head_version_id` of the fork, `state` in `open | accepted | rejected | withdrawn`, `result_version_id` of the target exactly when accepted, a target that is the fork's own source (`(fork_page_id, target_page_id)` references `page_forks (page_id, source_page_id)`), and at most one open proposal per fork (partial unique index). Neither table grants access; both go with either page on purge.
 
 ### PDFs and covers (v0.4)
 
