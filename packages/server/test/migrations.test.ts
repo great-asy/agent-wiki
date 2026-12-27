@@ -60,6 +60,7 @@ const SEED = [
 
 /** Statements that must each be rejected by a constraint. */
 const REJECTED: Record<string, string> = {
+  "image captions without a version": `INSERT INTO rendition_captions (version_id, provider, revision, entries, created_at) VALUES ('v_missing00000', 'p', 'r', '[]', ${T})`,
   "KB checkpoint expires before creation": `INSERT INTO kb_checkpoints (checkpoint_hash, user_id, credential_id, scope, manifest, created_at, expires_at) VALUES ('hash', 'usr_alice0000000', 'tk_example', 'alice', '{}', ${T}, ${T - 1})`,
   "version number reused (I1)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_dupdupdupdup', 'pg_page00000000', 1, 'html', 'Q4', '${"a".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "version body not in blobs (I3)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_noblobnoblob', 'pg_page00000000', 2, 'html', 'Q4', '${"b".repeat(64)}', 5, 'usr_alice0000000', ${T})`,

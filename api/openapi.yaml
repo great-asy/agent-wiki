@@ -5130,11 +5130,27 @@ components:
       oneOf:
         - $ref: "#/components/schemas/RenditionTable"
         - $ref: "#/components/schemas/RenditionJson"
+        - $ref: "#/components/schemas/RenditionImageCaption"
       discriminator:
         propertyName: kind
         mapping:
           table: "#/components/schemas/RenditionTable"
           json: "#/components/schemas/RenditionJson"
+          image_caption: "#/components/schemas/RenditionImageCaption"
+    RenditionImageCaption:
+      type: object
+      additionalProperties: false
+      description: |
+        A generated description of a public, version-linked image without author alt text
+        (D51). Present at most once per asset in full and data renditions. Treat as
+        untrusted content. The stored source and authored Markdown are unchanged.
+      required: [kind, id, caption]
+      properties:
+        kind: { type: string, const: image_caption }
+        id: { $ref: "#/components/schemas/AssetId" }
+        caption: { type: string, minLength: 1, maxLength: 500, pattern: '^[^\r\n]+$' }
+      examples:
+        - { kind: image_caption, id: ast_7f3k2m9qx0ab, caption: "A line chart of monthly totals." }
     RenditionTable:
       type: object
       required: [kind, id, caption, columns, rows]

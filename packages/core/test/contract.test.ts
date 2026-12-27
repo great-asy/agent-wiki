@@ -297,3 +297,18 @@ describe("KB change feed contract (D50)", () => {
     );
   });
 });
+
+describe("image caption contract (D51)", () => {
+  it("identifies a linked asset and rejects multiline or empty descriptions", () => {
+    const { RenditionData, RenditionImageCaption: caption } = spec.components.schemas;
+    const ref = RenditionData.discriminator.mapping.image_caption;
+    expect(RenditionData.oneOf).toContainEqual({ $ref: ref });
+    expect(ref).toBe("#/components/schemas/RenditionImageCaption");
+    expect(caption.required).toEqual(["kind", "id", "caption"]);
+    expect(caption.properties.id.$ref).toBe("#/components/schemas/AssetId");
+    const pattern = new RegExp(caption.properties.caption.pattern);
+    expect(pattern.test(caption.examples[0].caption)).toBe(true);
+    expect(pattern.test("")).toBe(false);
+    expect(pattern.test("line one\nline two")).toBe(false);
+  });
+});

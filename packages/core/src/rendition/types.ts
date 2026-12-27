@@ -20,7 +20,8 @@ export type RenditionData =
       columns: string[];
       rows: string[][];
     }
-  | { kind: "json"; id: string; value: unknown };
+  | { kind: "json"; id: string; value: unknown }
+  | { kind: "image_caption"; id: string; caption: string };
 
 export type CheckCode =
   | "empty"

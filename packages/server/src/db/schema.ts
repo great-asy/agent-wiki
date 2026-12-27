@@ -231,6 +231,15 @@ export interface VersionFilesTable {
   sha256: string;
 }
 
+/** Optional image descriptions for the rendition API and mounts (D51). */
+export interface RenditionCaptionsTable {
+  version_id: string;
+  provider: string;
+  revision: string;
+  entries: string;
+  created_at: number;
+}
+
 /** Completed KB scans (0019, D50). */
 export interface KbCheckpointsTable {
   checkpoint_hash: string;
@@ -421,6 +430,7 @@ export interface Database {
   version_files: VersionFilesTable;
   blob_uploads: BlobUploadsTable;
   version_exports: VersionExportsTable;
+  rendition_captions: RenditionCaptionsTable;
   kb_checkpoints: KbCheckpointsTable;
   grants: GrantsTable;
   folders: FoldersTable;
@@ -657,6 +667,7 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
   version_assets: ["version_id", "asset_id"],
   version_files: ["version_id", "sha256"],
   blob_uploads: ["user_id", "sha256", "created_at"],
+  rendition_captions: ["version_id", "provider", "revision", "entries", "created_at"],
   kb_checkpoints: [
     "checkpoint_hash",
     "user_id",
