@@ -364,7 +364,7 @@ describe("the browser", () => {
   });
 
   it("says why it did not start", async () => {
-    const c = new Chromium({ path: "/bin/false" });
+    const c = new Chromium({ path: "false" });
     await expect(
       c.withPage({ url: "http://x.test/", signal: signal(), ...ok }, async () => 1),
     ).rejects.toThrow(/chromium stopped \(1\)/);
