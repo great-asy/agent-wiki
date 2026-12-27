@@ -34,6 +34,7 @@ Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=()
 ## 16.3 App-origin headers and CSRF
 
 - Strict CSP for the shell (`script-src 'self'` with hashed bundles, no inline).
+- OIDC (D52) accepts only the configured issuer and a one-use, browser-bound response. Construct the callback from the configured app URL. Store only local return paths, reject protocol-relative URLs and backslashes, and never use a callback query parameter as the return target. Send `Cache-Control: no-store` and `Referrer-Policy: no-referrer` on both routes. Omit query strings from access logs.
 - Cookies `HttpOnly; Secure; SameSite=Lax`; session id rotated on login.
 - State-changing requests authenticated by cookie must carry `Origin` equal to the app origin; token-authenticated requests are exempt (no ambient credentials). Without it the cookie is ignored and the request is anonymous, so routes that need a user answer `401 unauthenticated` with a hint naming the Origin check. The `/login` and `/login/cli` forms apply the same rule.
 - `X-Frame-Options: DENY` on the shell except the embed route (later).

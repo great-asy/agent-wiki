@@ -226,8 +226,9 @@ paths:
       operationId: login
       summary: Local account login; sets the session cookie
       description: |
-        Local accounts only in v0.1 (§12.7). Sets an `HttpOnly; Secure; SameSite=Lax`
-        session cookie with a 30-day sliding expiry.
+        Disabled with 403 when signup is oidc-only (§12.7, D52). Sets an `HttpOnly; Secure; SameSite=Lax`
+        session cookie with a 30-day sliding expiry. Browser OIDC uses GET /login/oidc
+        and GET /login/oidc/callback on the app origin, outside the JSON API.
       security: [{}]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -254,6 +255,7 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "400": { $ref: "#/components/responses/InvalidArgument" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -805,7 +807,7 @@ paths:
       operationId: acceptInvite
       summary: Create an account from an invite
       description: |
-        No auth. Creates the user with the invite's role and their personal space, marks
+        Disabled with 403 in oidc-only mode. Creates the user with the invite's role and their personal space, marks
         the invite used, and (for browsers, when the request has a same-origin `Origin`)
         signs them in with a session cookie. Same `404` rules and rate limit as
         `/invites/check`. A handle that is taken, by a user or by a team space (handles
@@ -834,6 +836,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/MeUser" }
         "400": { $ref: "#/components/responses/InvalidArgument" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/RateLimited" }
