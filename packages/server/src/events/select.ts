@@ -55,7 +55,7 @@ export function eventJson(row: EventRow): EventJson {
 }
 
 /** Delivery checks per page, cached for one selection. */
-function deliverable(ctx: Ctx, actor: Actor) {
+export function deliverable(ctx: Ctx, actor: Actor, spaceId?: string | null) {
   const cache = new Map<string, Promise<PageAccess | null>>();
   const access = (pageId: string) => {
     let p = cache.get(pageId);
@@ -68,7 +68,7 @@ function deliverable(ctx: Ctx, actor: Actor) {
   return async (row: EventRow): Promise<boolean> => {
     if (row.page_id === null) return false;
     const a = await access(row.page_id);
-    if (!a) return false;
+    if (!a || (spaceId && a.spaceId !== spaceId)) return false;
     const denial = readDenial(actor, a);
     if (denial !== null && denial.code !== "gone") return false;
     if (!row.type.startsWith("access.")) return true;
