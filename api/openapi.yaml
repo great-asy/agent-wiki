@@ -6403,7 +6403,7 @@ components:
           description: What a page's HTML uses, `/assets/ast_…`.
         page_id:
           description: |
-            The page it belongs to; `null` while only its owner can read it, and (from #233,
+            The page it belongs to; `null` while only its owner can read it, and (from #231,
             D55) to callers who can't read that page: an asset a target shows after an
             accepted proposal belongs to the fork, whose id the target's readers must not
             learn. This amends D44's serialization for every reused asset (D55). Also `null`
