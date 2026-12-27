@@ -46,6 +46,8 @@ describe("listMigrations", () => {
       "0019_kb_checkpoints.sqlite.sql",
       "0020_captions.sql",
       "0020_captions.sqlite.sql",
+      "0021_oidc.sql",
+      "0021_oidc.sqlite.sql",
     ]);
     expect(pg).toEqual([
       "0001_init.sql",
@@ -82,6 +84,8 @@ describe("listMigrations", () => {
       "0019_kb_checkpoints.pg.sql",
       "0020_captions.sql",
       "0020_captions.pg.sql",
+      "0021_oidc.sql",
+      "0021_oidc.pg.sql",
     ]);
     expect(listMigrations("pg").map((m) => m.id)).toEqual([
       "0001_init",
@@ -118,6 +122,8 @@ describe("listMigrations", () => {
       "0019_kb_checkpoints",
       "0020_captions",
       "0020_captions",
+      "0021_oidc",
+      "0021_oidc",
     ]);
   });
 

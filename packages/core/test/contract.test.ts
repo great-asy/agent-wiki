@@ -213,6 +213,12 @@ describe("route contract", () => {
   });
 });
 
+describe("OIDC-only sign-in (D52)", () => {
+  it.each(["/auth/login", "/invites/accept"])("documents local rejection on %s", (path) => {
+    expect(spec.paths[path].post.responses["403"].$ref).toBe("#/components/responses/Forbidden");
+  });
+});
+
 describe("publish contract", () => {
   type Branch = { required?: string[]; properties?: Record<string, { const?: unknown }> };
   /** Evaluates just the `required` / `const` keywords the publish branches use. */

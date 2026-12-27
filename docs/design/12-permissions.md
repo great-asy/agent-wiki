@@ -119,6 +119,8 @@ The contract is `packages/core/src/permissions.ts` and `permissions-sql.ts` (#6)
 | OIDC (any provider), with email-domain → role mapping | v0.5 |
 | Plugin-provided (e.g. company SSO with custom claims) | later |
 
+D52 defines the optional OpenID Connect provider. `/login` offers the provider when enabled. Its browser-only routes return 404 when disabled. The start route redirects to authorization and the callback redirects to the saved local path on success. Invalid or replayed callbacks fail closed. A terminal login resumes at `/login/cli?code=…`, where the user still chooses whether to grant a token. Password sign-in and invite acceptance return `403 forbidden` in `oidc-only` mode.
+
 Sessions: random 32-byte secret in an `HttpOnly; Secure; SameSite=Lax` cookie; sha256 stored; 30-day sliding expiry. State-changing browser requests need the session cookie **and** a same-origin `Origin` header (CSRF, §16.3).
 
 Accounts (D30, v0.1):

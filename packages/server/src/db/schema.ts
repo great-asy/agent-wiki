@@ -40,6 +40,25 @@ export interface SpacesTable {
   created_at: number;
 }
 
+export interface OidcIdentitiesTable {
+  issuer: string;
+  subject: string;
+  user_id: string;
+  created_at: number;
+}
+
+export interface OidcLoginsTable {
+  state_hash: string;
+  browser_hash: string;
+  issuer: string;
+  client_id: string;
+  nonce: string;
+  verifier: string;
+  next_path: string;
+  created_at: number;
+  expires_at: number;
+}
+
 export interface SessionsTable {
   id: string;
   user_id: string;
@@ -416,6 +435,8 @@ export interface Database {
   blobs: BlobsTable;
   users: UsersTable;
   spaces: SpacesTable;
+  oidc_identities: OidcIdentitiesTable;
+  oidc_logins: OidcLoginsTable;
   sessions: SessionsTable;
   invites: InvitesTable;
   tokens: TokensTable;
@@ -475,6 +496,18 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "default_visibility",
     "avatar_sha256",
     "created_at",
+  ],
+  oidc_identities: ["issuer", "subject", "user_id", "created_at"],
+  oidc_logins: [
+    "state_hash",
+    "browser_hash",
+    "issuer",
+    "client_id",
+    "nonce",
+    "verifier",
+    "next_path",
+    "created_at",
+    "expires_at",
   ],
   sessions: [
     "id",

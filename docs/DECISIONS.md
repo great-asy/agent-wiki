@@ -486,6 +486,16 @@ All configurable (`limits.*`, §18.2).
 - Return captions only for an enabled, matching provider on a still-public page that the caller can read. A KB page's `rendition_revision` includes the effective caption revision, including changes to or from no captions. Mounts append marked, untrusted descriptions to the local Markdown. Neither source versions nor the original rendition blobs change.
 - Why: a vision service receives image bytes. Allowing it to read only images already available to the public protects private content even when a queued job outlives a grant or the deployment uses an external provider.
 
+### D52. OpenID Connect sign-in
+
+- Status: **proposed** (#186).
+- One optional issuer per deployment. Require an exact issuer, a confidential client and an explicit map of verified email domains to deployment roles. Fail startup on incomplete settings or `oidc-only` without a provider. Use HTTPS, with HTTP restricted to loopback for local testing.
+- A browser starts at `GET /login/oidc?next=…` and returns to `GET /login/oidc/callback` on the configured app origin. These are browser redirects like `/login/cli`. Use the authorization code flow with PKCE S256, state, nonce and a separate random HttpOnly, SameSite=Lax browser cookie. Store hashes of state and the cookie in `oidc_logins` (0021). Bind each flow to the issuer and client, expire it after ten minutes, consume it once across all replicas, and clean up expired rows. Validate the issuer, signature, audience, expiry and nonce of the ID token. Never log or persist provider tokens or echo provider errors or codes.
+- Use only the verified ID token claims. Require `email_verified: true`, one valid address and an exact case-insensitive domain match. Map to `admin`, `member` or `visitor` on each successful login. Reject disabled users. Provision a new local account and personal space with no password and a unique, stable handle. Bind by the exact `(issuer, subject)` pair in `oidc_identities`, at most one per user. Update the verified email and role on later logins. Never infer a link from an email address or a handle. An address already in use by another account is a conflict.
+- Existing users keep their ids, page ownership and credentials. To migrate one, an operator must independently verify the subject and explicitly insert the binding offline before the first login. Review the mapped role first. Sign-in rotates the local session, then redirects to a saved app path or `/`. CLI approval remains a separate, same-origin decision. Provider logout and remote token revocation are outside this session protocol.
+- In `oidc-only` mode reject browser and API password sign-in and invite acceptance. Existing sessions and API tokens follow their normal expiry and revocation rules. To recover access, revert to `invite` with console access and use a local admin or bootstrap a fresh admin handle.
+- Why: the provider authenticates a stable subject. Email addresses can be reassigned, and automatically linking them would transfer local access and ownership.
+
 ### D23. Groups later
 
 - **Recommendation**: no groups in v0.x; grants are per user. A `groups` table with plugin-provided membership (e.g. chat groups, IdP groups) comes after v0.5.

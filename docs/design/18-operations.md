@@ -37,7 +37,9 @@ Precedence: flags > env > config file (`--config awiki.toml`) > defaults. The fi
 | `chromium` / `AWIKI_CHROMIUM` | auto-detect | path, or `off`; PDFs, covers and the text of apps (§14.7) |
 | `chromium_sandbox` / `AWIKI_CHROMIUM_SANDBOX` | `on` | `off` where the container forbids it (§14.7) |
 | `content.external` | `https` | `https` or `none` (§16.2) |
-| `signup` | `invite` | `open`, `invite`, `oidc-only` |
+| `signup` / `AWIKI_SIGNUP` | `invite` | `invite` permits local accounts alongside configured OIDC. `oidc-only` blocks local sign-in and invite acceptance. The reserved `open` value retains invite behavior. |
+| `AWIKI_OIDC_ISSUER`, `AWIKI_OIDC_CLIENT_ID`, `AWIKI_OIDC_CLIENT_SECRET` (env only) | off | Exact issuer URL and confidential client credentials for D52. Register `<public_url>/login/oidc/callback`. |
+| `AWIKI_OIDC_DOMAINS` (env only) | none | Comma-separated exact mappings such as `example.org=member,partners.example.org=visitor`. Unlisted domains are denied. |
 | `limits.*` | see D18 | body size, uploads, quotas, rate limits |
 
 ## 18.3 Backups
