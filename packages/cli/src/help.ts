@@ -25,7 +25,7 @@ Commands:
   password           Change your password
   sessions           List or sign out your signed-in browsers
   invite             Invite people (admins); accept an invite link
-  kb                 Manage local Markdown mirrors (mount, ls, unmount)
+  kb                 Manage local Markdown mirrors (mount, sync, ls, unmount)
   folder             Organise pages in folders (ls, mkdir, add, remove, mv, rm)
   space              Team spaces: create, settings, picture and members
   comments <page>    Read a page's comment threads
