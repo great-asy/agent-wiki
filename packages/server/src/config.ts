@@ -4,7 +4,11 @@
  */
 import { randomBytes } from "node:crypto";
 
+import type { OidcSettings } from "./auth/oidc/settings.js";
+
 export interface ServerConfig {
+  signup?: "invite" | "open" | "oidc-only";
+  oidc?: OidcSettings | null;
   /** App origin URL, e.g. `http://localhost:7420` (§4.2). */
   publicUrl: string;
   /** Content origin URL, e.g. `http://127.0.0.1:7421`. */

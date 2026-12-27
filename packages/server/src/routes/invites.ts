@@ -159,6 +159,10 @@ export function inviteRoutes(app: Hono<AppEnv>, deps: AppDeps, misses: FixedWind
   });
 
   app.post(`${P}/invites/accept`, async (c) => {
+    if (deps.config.signup === "oidc-only")
+      throw new AwikiError("forbidden", "Use OpenID Connect to sign in.", {
+        hint: "Run awiki login <url> and complete browser sign-in.",
+      });
     const body = await jsonBody(c);
     const code = field.string(body, "code", { max: 64 });
     const handle = field.string(body, "handle", { max: 64 }).trim().toLowerCase();

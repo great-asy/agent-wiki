@@ -5,12 +5,15 @@
  */
 import { resolve } from "node:path";
 import { DEFAULT_PORT } from "@awiki/core";
+import { allowedUrl, type OidcSettings, oidcSettings } from "../auth/oidc/settings.js";
 import { parseS3Url, type S3Options } from "../blobs/s3.js";
 import type { CaptionConfig } from "../captions/provider.js";
 import type { EmbeddingsConfig } from "../search/embedder.js";
 import { parseToml, type TomlValue } from "./toml.js";
 
 export interface StartConfig {
+  signup: "invite" | "open" | "oidc-only";
+  oidc: OidcSettings | null;
   dataDir: string;
   publicUrl: string;
   contentUrl: string;
@@ -70,6 +73,7 @@ export interface StartFlags {
 
 /** file key / env name for each setting. */
 const KEYS = {
+  signup: ["signup", "AWIKI_SIGNUP"],
   dataDir: ["data_dir", "AWIKI_DATA"],
   publicUrl: ["public_url", "AWIKI_PUBLIC_URL"],
   contentUrl: ["content_url", "AWIKI_CONTENT_URL"],
@@ -92,7 +96,7 @@ const KEYS = {
 } as const;
 
 /** Keys of §18.2 this release reads; others are accepted so later configs still load. */
-const FUTURE_KEYS = /^(signup|limits\.|content\.)/;
+const FUTURE_KEYS = /^(limits\.|content\.)/;
 
 export class ConfigError extends Error {}
 
@@ -203,8 +207,23 @@ export function loadStartConfig(o: {
       "port and content_port are the same, so public_url and content_url need different host names (requests are routed by Host).",
     );
   }
+  const signup = get("signup") ?? "invite";
+  if (signup !== "invite" && signup !== "open" && signup !== "oidc-only")
+    throw new ConfigError("signup must be invite, open or oidc-only.");
+  let oidc: OidcSettings | null;
+  try {
+    oidc = oidcSettings(o.env);
+  } catch (error) {
+    throw new ConfigError((error as Error).message);
+  }
+  if (signup === "oidc-only" && !oidc)
+    throw new ConfigError("oidc-only signup requires an OIDC provider.");
+  if (oidc && !allowedUrl(publicUrl))
+    throw new ConfigError("OIDC requires an HTTPS public_url (HTTP on loopback).");
   return {
     config: {
+      signup,
+      oidc,
       dataDir,
       publicUrl,
       contentUrl,
