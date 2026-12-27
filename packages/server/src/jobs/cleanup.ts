@@ -251,8 +251,7 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
     return deleted(await tx.q.deleteFrom("events").where("seq", "in", seqs).executeTakeFirst());
   });
   if (result.events > 0) {
-    // No webhook deliveries exist yet (§15.3); when they do, a delivery whose
-    // cursor is behind the oldest kept event is dropped here and logged.
+    // A webhook behind retention resumes at the next surviving sequence (§15.3).
     o.log?.(`cleanup: dropped ${result.events} events older than 90 days`);
   }
 
