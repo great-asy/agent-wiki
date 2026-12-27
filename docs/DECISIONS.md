@@ -467,7 +467,7 @@ All configurable (`limits.*`, §18.2).
 
 ### D50. Knowledge-base sync compares readable pages with the last completed scan
 
-- Status: **proposed** (#177).
+- Status: **decided** in #195 (issue #177).
 - Context: a folder move or a change to space membership can add or remove many pages without publishing a version. Filtering the event stream by today's permissions also hides the very deletion or revocation that should remove a local file. Sending every removed id would reveal private pages.
 - **Recommendation** for §13.5:
   - Use the space names and folder ids already accepted by the CLI (§10). Include subfolders, as search does, and count each page once. Saved searches have no resource or CLI command yet. Leave them for a later proposal.
@@ -479,7 +479,7 @@ All configurable (`limits.*`, §18.2).
 
 ### D51. Optional captions for public images
 
-- Status: **proposed** (#182).
+- Status: **decided** in #200 (issue #182).
 - **Recommendation**: an administrator can opt into a trusted vision provider using `AWIKI_CAPTIONS=openai-compatible:<base-url>:<model>` and an optional environment-only `AWIKI_CAPTIONS_KEY`. Default `none`. Require HTTPS except on loopback. Use the same configuration on every instance. Never follow redirects or send page text, URLs, credentials from the user, or filenames to the provider.
 - Use only PNG, JPEG and WebP blobs up to 5 MiB referenced by an empty-alt Markdown image in the current rendition. Check the version's `version_assets` association and skip deleted assets, authored asset descriptions, images with authored alt text and arbitrary remote URLs. Deduplicate identical bytes per version. Check that the live page is readable by the anonymous actor before sending bytes and again before storing the result. This excludes private, internal, deleted and password-protected pages.
 - Request one line per eligible image. Store the ordered `image_caption` entries as derived data in `rendition_captions`, keyed by version with a provider fingerprint and content revision. A changed endpoint, model or prompt invalidates the cache. The cache follows the version on purge. A timeout, refusal or invalid response leaves the original rendition usable. Reads never wait for the provider.
@@ -488,7 +488,7 @@ All configurable (`limits.*`, §18.2).
 
 ### D52. OpenID Connect sign-in
 
-- Status: **proposed** (#186).
+- Status: **decided** in #206 (issue #186).
 - One optional issuer per deployment. Require an exact issuer, a confidential client and an explicit map of verified email domains to deployment roles. Fail startup on incomplete settings or `oidc-only` without a provider. Use HTTPS, with HTTP restricted to loopback for local testing.
 - A browser starts at `GET /login/oidc?next=…` and returns to `GET /login/oidc/callback` on the configured app origin. These are browser redirects like `/login/cli`. Use the authorization code flow with PKCE S256, state, nonce and a separate random HttpOnly, SameSite=Lax browser cookie. Store hashes of state and the cookie in `oidc_logins` (0021). Bind each flow to the issuer and client, expire it after ten minutes, consume it once across all replicas, and clean up expired rows. Validate the issuer, signature, audience, expiry and nonce of the ID token. Never log or persist provider tokens or echo provider errors or codes.
 - Use only the verified ID token claims. Require `email_verified: true`, one valid address and an exact case-insensitive domain match. Map to `admin`, `member` or `visitor` on each successful login. Reject disabled users. Provision a new local account and personal space with no password and a unique, stable handle. Bind by the exact `(issuer, subject)` pair in `oidc_identities`, at most one per user. Update the verified email and role on later logins. Never infer a link from an email address or a handle. An address already in use by another account is a conflict.
@@ -498,7 +498,7 @@ All configurable (`limits.*`, §18.2).
 
 ### D53. Administrative webhooks
 
-- Status: **proposed** (#188).
+- Status: **decided** in #207 (issue #188).
 - One registration belongs to one space, or to the deployment when `space` is omitted. Require the same authority as managing the space, or deployment moderation for deployment subscriptions. Tokens need both read and write, must match any space restriction, and need the admin scope for deployment authority. Recheck this on every management request and delivery. Save the original token id, if any, so expiry, revocation and scope restrictions still apply. Session-created registrations act as their creator independently of that browser session.
 - Require a nonempty set of exact outbox event types. Accept absolute public HTTPS destinations only, with no user information or fragment. Reject local names and nonpublic IP literals. Check the actual address at connection time on every request, including DNS answers. Never follow redirects. Treat destination paths and queries as confidential. Registration responses show only the origin. Keep the full URL in protected database storage and out of logs, including errors.
 - Derive an independent signing secret from the shared pass key and random webhook id with a domain-separated HMAC-SHA256. Return the secret once, only on creation. Use the returned string as UTF-8 key bytes. Do not cache that response in idempotency storage. To rotate, recreate the registration. Recreate registrations after changing the shared key.

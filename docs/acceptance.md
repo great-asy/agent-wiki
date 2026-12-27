@@ -61,7 +61,33 @@ The four done-when items of design §20.4, and the tests that check them. All ru
 
 Two rules that this milestone puts to the test elsewhere: a page can't reach the server's own network while it is printed (`e2e/exports.spec.ts`), and picking a part of a page writes nothing until the person posts (D11: `packages/reader/test/page-menu.test.ts`).
 
-# v0.5 acceptance: two server instances
+# v0.5 acceptance: knowledge base and scale
+
+These scenarios check §20.5 from the repository root. Use Node 22 or newer, pnpm and an isolated PostgreSQL database whose role can create schemas. Set `AWIKI_TEST_PG_URL` to the database URL. Without it, the local suite omits its PostgreSQL variants. The browser suite needs Playwright Chromium and Poppler (`pdfinfo` and `pdftotext`).
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm lint:api
+pnpm lint && pnpm test
+node scripts/kb-smoke.mjs
+node scripts/webhook-smoke.mjs
+pnpm exec playwright test --workers=1
+```
+
+On [cfbea63](https://github.com/great-asy/agent-wiki/actions/runs/52052561570), the build and both linters passed. With PostgreSQL 17 enabled, 2,066 tests passed and six were skipped. Four skips are PostgreSQL-only cases under the SQLite test matrix. The two optional TLS cases also passed in a separate run of `pnpm exec vitest run packages/server/test/db-tls.test.ts` with `AWIKI_TEST_PG_TLS_URL` and `AWIKI_TEST_PG_CA` set for a disposable PostgreSQL server. All 30 Chromium tests passed.
+
+## Incremental knowledge-base sync
+
+The [KB smoke script](../scripts/kb-smoke.mjs) starts a disposable SQLite server, creates two users and publishes 1,000 readable pages and one private page. It runs the built CLI with an isolated home and counts HTTP rendition requests. The run on cfbea63 took **203 ms** for `awiki kb sync <dir> --json` after one edit, including process startup. The limit is 5,000 ms. Only the edited rendition was requested. Revoking the second user's access removed the file, its index entry and its manifest record without downloading a rendition. The other 999 records remained. Unmount preserved the unrelated file.
+
+| Scenario | Reproduction and observed behavior |
+| --- | --- |
+| Large pages | `packages/cli/test/kb-sections.test.ts` reassembles UTF-8 sections byte for byte. A manual run also grew a file into a section directory, renamed it without a fetch, revoked and restored access, then shrank it back. A personal file in the directory survived. |
+| Interruption and polling | `packages/cli/test/kb-sync-{binary,recovery}.test.ts` covers a partially applied write, expired checkpoint, denied rendition and a failed download alongside a removal. A live `kb sync --watch --json` poll observed the edit after 30 seconds and exited on SIGTERM. |
+| [Optional captions](deploy/image-captions.md) | `packages/server/test/http/captions.test.ts` and `packages/cli/test/kb-captions.test.ts` use a local HTTP provider. A delayed caption reached an existing mount at the same page version. Changing visibility from public to internal removed the caption while retaining the still-readable text. |
+
+## Two server instances
 
 Design §20.5 item 2 includes two instances behind a load balancer. The [two-replica deployment example](deploy/scale/README.md) uses Nginx. The repeatable acceptance test uses a loopback round-robin proxy and starts two independent processes running the built `awiki server` command. Every assertion checks which process served the HTTP response.
 
@@ -83,3 +109,19 @@ The script creates a randomly named schema and S3 subprefix, two temporary data 
 | Failover and resume | B exited while serving the stream. A accepted v3. Reconnecting to the same proxy with v2's `Last-Event-ID` returned v3 as the first event and a higher sequence. |
 
 A passing run prints four `PASS` lines and `Cleanup complete` and exits zero. The PostgreSQL event tests in `packages/server/test/http/pg-event-wakeups.test.ts` also exercise a dropped LISTEN connection, a waiting handoff watch and grant revocation.
+
+The local scale run used PostgreSQL 17 and a disposable S3-compatible service over HTTP. The example Compose configuration was validated separately. The four observations above came from the two-process test with its own load balancer.
+
+## Signed webhook delivery
+
+The [outage smoke script](../scripts/webhook-smoke.mjs) registers a space receiver, publishes four pages and receives real HTTP requests on loopback. It controls time and substitutes only the last network hop. The receiver returned 503 for one simulated hour. The worker stopped and reopened the SQLite database halfway through. After **12 failed attempts, all four events arrived in order**. Every HMAC matched the exact bytes, the delivery id stayed stable across retries, and the requests omitted page titles and bodies.
+
+- `packages/server/test/http/webhook-delivery.test.ts` runs on SQLite and PostgreSQL. It exercises competing workers, stale acknowledgements, creator and token revocation, page moves, expiry after 24 hours and the next event after expiry.
+- `packages/server/test/browser/webhook-transport.test.ts` checks that the socket uses only public DNS answers on each attempt and stops at a redirect.
+- `packages/server/test/http/webhooks.test.ts` and `packages/cli/test/binary.test.ts` cover `awiki webhook create`, `ls` and `rm`. Registration discloses the secret once. Listings omit destination paths and queries.
+
+## Sign-in and restore checks
+
+The [OIDC guide](deploy/oidc.md) describes the provider configuration and explicit account migration. `e2e/oidc.spec.ts` starts the built `awiki login --no-browser --json` command and a local identity provider. Chromium follows the redirect, narrows the scopes and approves the CLI. Browser logout leaves the authorized CLI token usable. Unverified mail and a verified address from an unlisted domain create no session. `packages/server/test/http/oidc.test.ts` covers rejected signatures and claims, replay, role changes and duplicate accounts on both databases.
+
+`awiki server verify --json` checked a local SQLite database with three versions and three blobs. All three hashes matched and the database quick check passed. The integrity and damage cases live in `packages/server/test/start/verify.test.ts` and `verify-server.test.ts`.

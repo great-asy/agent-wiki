@@ -49,7 +49,8 @@ awiki
 ├─ asset put <file> [--page p] [--alt …] · asset ls [--page p] · asset get <ast_> [-o] · asset get --from <page> [-o dir] · asset rm <ast_>   [0.4]
 ├─ pdf <page> [-o out.pdf] [--version N] [--paper A4] [--landscape]              [0.4]
 ├─ mcp                                                [0.4]  §17.3
-├─ kb mount <space|folder> <dir> · kb sync [<dir>] · kb ls · kb unmount <dir>     [0.5]  §13.5
+├─ kb mount <space|folder> <dir> · kb sync [<dir>] [--watch] · kb ls · kb unmount <dir>     [0.5]  §13.5
+├─ webhook create <url> --types <list> [--space <name>] · webhook ls [--space <name>] · webhook rm <id>   [0.5]  §15.3
 ├─ setup skills [--agent claude|codex|cursor|all] [--dry-run] [--link] [--force]   [0.2]  §17.2
 ├─ setup hooks [--agent claude|codex|all] [--dry-run] [--uninstall] · hook session-start   [0.3]  §17.4
 └─ server [--data dir] [--port p] [--content-port p] [--config file]             [0.1]  §18
