@@ -10,6 +10,7 @@
 import BetterSqlite3 from "better-sqlite3";
 import { Kysely, PostgresDialect, SqliteDialect } from "kysely";
 import pg from "pg";
+import { eventChannel, PgEventListener } from "../events/pg-listener.js";
 import type { Database } from "./schema.js";
 
 export type Dialect = "sqlite" | "pg";
@@ -27,6 +28,7 @@ export interface Db {
   directUrl: string | null;
   /** node-postgres options for a direct connection to `directUrl` (TLS settings included). */
   directConfig?: pg.ClientConfig;
+  eventListener?: PgEventListener;
 }
 
 /** Opens a SQLite file, or `:memory:`. */
@@ -104,17 +106,21 @@ export function openPostgres(options: PostgresOptions): Db {
     max: options.max ?? 10,
     types: { getTypeParser: pgTypeParser },
   });
+  const directConfig = pgConnection(options.directUrl ?? options.url, options.ca);
+  const eventListener = new PgEventListener(directConfig, eventChannel(schema));
   const base = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
   return {
     dialect: "pg",
     kysely: base.withSchema(schema),
     schema,
     directUrl: options.directUrl ?? options.url,
-    directConfig: pgConnection(options.directUrl ?? options.url, options.ca),
+    directConfig,
+    eventListener,
     async execScript(sql) {
       await pool.query(sql);
     },
     async close() {
+      await eventListener.close();
       await base.destroy();
     },
   };

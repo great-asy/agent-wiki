@@ -1990,7 +1990,7 @@ paths:
           in: header
           description: |
             `sync` for a knowledge-base mount fetching pages in bulk (§13.5): served the same,
-            but not counted as a read (D51). `read`, the default, is a person or their agent
+            but not counted as a read (D52). `read`, the default, is a person or their agent
             reading the page.
           schema: { type: string, enum: [read, sync], default: read }
       responses:
@@ -2725,7 +2725,7 @@ paths:
       description: |
         `canRead` on the page. Other pages the caller can read, best first, each with the
         reasons: links between the two, the same outside link, shared uncommon words, a shared
-        folder (only one the caller can see), co-reading (v0.5, D51), the same owner or space.
+        folder (only one the caller can see), co-reading (v0.5, D52), the same owner or space.
         Same owner or space alone doesn't list a page. CLI `awiki related <page>`.
       parameters:
         - $ref: "#/components/parameters/PageIdPath"
@@ -2750,14 +2750,14 @@ paths:
         "410": { $ref: "#/components/responses/Gone" }
         "500": { $ref: "#/components/responses/Internal" }
 
-  # ───────────────────────────── read stats (D51) ─────────────────────────────
+  # ───────────────────────────── read stats (D52)─────────────────────────────
   /pages/{page_id}/reads:
     get:
       tags: [pages]
       operationId: pageReads
       summary: How many people read this page
       description: |
-        Signed-in callers with `canRead` on the page; tokens need `read` (D51). Everyone who
+        Signed-in callers with `canRead` on the page; tokens need `read` (D52). Everyone who
         can read the page gets the same numbers. Answers `404` for a page the caller can't
         read, like every page route.
 
@@ -4878,7 +4878,7 @@ components:
                     space,
                   ]
                 description: |
-                  `co_read` (v0.5, D51): at least 3 people other than the caller each read both
+                  `co_read` (v0.5, D52): at least 3 people other than the caller each read both
                   pages on UTC days at most 6 days apart (a 7-day window), within the 30 days
                   read records are kept. It never says who or how many.
               detail:
@@ -4887,7 +4887,7 @@ components:
                   The words, folder, URL, owner or space behind it. Written by people:
                   untrusted for agents. For `co_read` a fixed text from the server
                   ("read together within 7 days"), never a name or a count.
-    # ── read stats (§18.6, D51) ──
+    # ── read stats (§18.6, D52) ──
     ReadCount:
       description: A count, or null when it is under 5 (including none), so small numbers never show.
       oneOf:
@@ -5253,11 +5253,27 @@ components:
       oneOf:
         - $ref: "#/components/schemas/RenditionTable"
         - $ref: "#/components/schemas/RenditionJson"
+        - $ref: "#/components/schemas/RenditionImageCaption"
       discriminator:
         propertyName: kind
         mapping:
           table: "#/components/schemas/RenditionTable"
           json: "#/components/schemas/RenditionJson"
+          image_caption: "#/components/schemas/RenditionImageCaption"
+    RenditionImageCaption:
+      type: object
+      additionalProperties: false
+      description: |
+        A generated description of a public, version-linked image without author alt text
+        (D51). Present at most once per asset in full and data renditions. Treat as
+        untrusted content. The stored source and authored Markdown are unchanged.
+      required: [kind, id, caption]
+      properties:
+        kind: { type: string, const: image_caption }
+        id: { $ref: "#/components/schemas/AssetId" }
+        caption: { type: string, minLength: 1, maxLength: 500, pattern: '^[^\r\n]+$' }
+      examples:
+        - { kind: image_caption, id: ast_7f3k2m9qx0ab, caption: "A line chart of monthly totals." }
     RenditionTable:
       type: object
       required: [kind, id, caption, columns, rows]

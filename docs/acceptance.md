@@ -60,3 +60,26 @@ The four done-when items of design §20.4, and the tests that check them. All ru
 | 4 | The MCP tools pass the same fixtures as the CLI tests | `packages/cli/test/mcp.test.ts` runs one set of scenarios through the commands and through the tools, and checks that every flag is offered or left out on purpose |
 
 Two rules that this milestone puts to the test elsewhere: a page can't reach the server's own network while it is printed (`e2e/exports.spec.ts`), and picking a part of a page writes nothing until the person posts (D11: `packages/reader/test/page-menu.test.ts`).
+
+# v0.5 acceptance: two server instances
+
+Design §20.5 item 2 includes two instances behind a load balancer. The [two-replica deployment example](deploy/scale/README.md) uses Nginx. The repeatable acceptance test uses a loopback round-robin proxy and starts two independent processes running the built `awiki server` command. Every assertion checks which process served the HTTP response.
+
+From the repository root, set `AWIKI_DATABASE_URL` to a test database and `AWIKI_BLOBS` to a private test bucket or prefix. Export `AWIKI_S3_ACCESS_KEY_ID` and `AWIKI_S3_SECRET_ACCESS_KEY`. A transaction-pooled database URL also needs `AWIKI_DATABASE_DIRECT_URL`. The database role must be able to create a schema and the bucket credentials must allow listing, reading, writing and deleting the run's objects.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+node scripts/scale-smoke.mjs
+```
+
+The script creates a randomly named schema and S3 subprefix, two temporary data directories and one shared signing key. On exit it stops the processes, drops its schema and removes the temporary directories and live objects under its prefix. An unversioned test bucket also avoids retaining historical object versions.
+
+| Scenario | Passing evidence from the smoke run |
+| --- | --- |
+| Backend readiness | Both replicas returned HTTP 200 from `/api/v1/ready` through the proxy. |
+| Shared blobs and signing key | B created a private page. A returned its exact original bytes and rendered the page using a content pass issued by B. |
+| Shared outbox and version checks | A published v2. B streamed the matching version and sequence, then rejected a stale write with HTTP 409 and the live v2 ID. |
+| Failover and resume | B exited while serving the stream. A accepted v3. Reconnecting to the same proxy with v2's `Last-Event-ID` returned v3 as the first event and a higher sequence. |
+
+A passing run prints four `PASS` lines and `Cleanup complete` and exits zero. The PostgreSQL event tests in `packages/server/test/http/pg-event-wakeups.test.ts` also exercise a dropped LISTEN connection, a waiting handoff watch and grant revocation.

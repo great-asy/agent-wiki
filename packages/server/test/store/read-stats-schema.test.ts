@@ -7,7 +7,7 @@ import { makePage, makeUser } from "./fixtures.js";
 import { ENGINES, useDb } from "./harness.js";
 
 /**
- * Contract tests for the read-stats tables (0020, D51, §18.4, §18.6), on both
+ * Contract tests for the read-stats tables (0021, D52, §18.4, §18.6), on both
  * engines. The aggregation itself is #192; these pin what the schema must
  * support: one row per page, day and reader; 30 days of per-user rows; a
  * 7-day co-reading window as plain integer ranges; daily counts that name
@@ -19,7 +19,7 @@ const DAY_MS = 86_400_000;
 const READER_RETENTION_DAYS = 30;
 /** Two reads co-occur when their UTC days are at most 6 apart (§13.4). */
 const CO_READ_WINDOW_DAYS = 7;
-/** People other than the caller who must have read both pages (D51). */
+/** People other than the caller who must have read both pages (D52). */
 const CO_READ_MIN = 3;
 
 const dayOf = (ms: number) => Math.floor(ms / DAY_MS);

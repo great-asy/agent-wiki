@@ -10,6 +10,7 @@ import { accountRoutes } from "./routes/accounts.js";
 import { assetRoutes } from "./routes/assets.js";
 import { authRoutes } from "./routes/auth.js";
 import { blobRoutes } from "./routes/blobs.js";
+import { changesRoutes } from "./routes/changes.js";
 import { commentRoutes } from "./routes/comments.js";
 import { contentAccessRoutes, unlockLimiter } from "./routes/content-access.js";
 import { eventRoutes } from "./routes/events.js";
@@ -37,7 +38,7 @@ export type { AppDeps, AppEnv, Auth } from "./http/env.js";
  * `app.request`. Without `deps` only the health route exists, which is what
  * the process-level tests need before a database is configured.
  */
-export function createApp(deps?: AppDeps): Hono<AppEnv> {
+export function createApp(deps?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.use(async (c, next) => {
     const requestId = newId("request");
@@ -79,7 +80,7 @@ export function createApp(deps?: AppDeps): Hono<AppEnv> {
     commentRoutes(app, deps);
     const sharing = sharingLimiters(deps.clock);
     // One outbox poller wakes every waiting stream and watch (§15.2).
-    const tail = new OutboxTail(deps.db, deps.config.events?.pollMs ?? 250);
+    const tail = outbox ?? new OutboxTail(deps.db, deps.config.events?.pollMs ?? 250);
     eventRoutes(app, deps, tail);
     handoffRoutes(app, deps, tail);
     notificationRoutes(app, deps);
@@ -91,6 +92,7 @@ export function createApp(deps?: AppDeps): Hono<AppEnv> {
     grantRoutes(app, deps);
     sharingRoutes(app, deps, sharing);
     searchRoutes(app, deps);
+    changesRoutes(app, deps);
     loginPages(app, deps, failures);
     const unlockFailures = unlockLimiter(deps.clock);
     contentAccessRoutes(app, deps, unlockFailures);

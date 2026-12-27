@@ -15,7 +15,7 @@ Every version gets one **rendition**: Markdown + extracted data + checks (`core/
 - **Checks**: `empty`, `no_title`, `image_missing_alt`, `script_generated`, `invalid_json_data`, `unrendered_graphics`, `invalid_diagram` (a Mermaid diagram that couldn't be drawn, §14.2), `unsupported_kind`. Shown to authors after publish ("2 notes about how agents will read this page") and returned by `awiki read --check`.
 - **Storage**: Markdown and data as blobs; `renditions` row keyed by version with `renderer` = `core@<version>`. When `renderer` changes, a backfill job re-renders lazily (on read) and in the background.
 - **Read API**: `GET /pages/:id/rendition?version=&section=` (`extractSection` for `--section`), `?format=data`, `?format=checks`.
-- **Image captions** (v0.5, optional): a vision model writes a one-line description for images without alt text, stored as rendition data so mounts can include it.
+- **Image captions** (v0.5, optional): D51 limits the optional vision provider to version-linked public images missing alt text. The rendition API adds one `{ kind: "image_caption", id: "ast_…", caption: "…" }` per described asset in `data`. Mounts include these descriptions on the next sync even if the page version did not change.
 
 ## 13.2 Indexing
 
@@ -44,7 +44,7 @@ Filters: `space`, `folder` (incl. sub-folders), `kind`, `owner`, `updated_after`
 1. **links** between the pages, either way, and the same outside link (§15.6);
 2. **content**: shared uncommon words, rarity counted over readable pages; or mean of top-3 chunk cosine similarities with embeddings;
 3. **metadata**: shared folders the reader can see; same owner and same space as small additions that don't list a page on their own;
-4. **co-reading**: users who read both within 7 days (v0.5, needs read stats §18.6). Reason `co_read`: at least 3 people other than the caller each read both pages on UTC days at most 6 apart, within the 30 days per-person read records are kept. Its detail is a fixed text ("read together within 7 days"), never who or how many (D51).
+4. **co-reading**: users who read both within 7 days (v0.5, needs read stats §18.6). Reason `co_read`: at least 3 people other than the caller each read both pages on UTC days at most 6 apart, within the 30 days per-person read records are kept. Its detail is a fixed text ("read together within 7 days"), never who or how many (D52).
 
 The response explains each score (`reasons: [{ type: "folder", detail: "Design" }, { type: "terms", detail: "latency, p99" }]`) so agents can judge relevance.
 
@@ -57,12 +57,14 @@ kb/team-design/
   INDEX.md                     # table: title, address, updated, url — one line per page
   q4-latency-report.md         # front matter + rendition
   roadmap-deck.md
-  big-spec/                    # renditions > 400 KB split by top-level heading
+  big-spec/                    # renditions > 400 KiB split by top-level heading
     INDEX.md
     01-overview.md
     02-storage.md
   .awiki-mount.json            # scope, server, checkpoint, page → file map
 ```
+
+Measure the UTF-8 rendition before adding front matter. A rendition of exactly 400 KiB stays in one file. Larger renditions have a page index linking to numbered sections in document order. Use the shallowest heading level, or the shallowest subheadings under a single leading H1. Introductory text stays with the first section. A heading-free rendition stays intact as one numbered content section. Code fences are never section boundaries. The page index and every section carry the same provenance and untrusted-content boundary as a single-file page.
 
 Front matter:
 

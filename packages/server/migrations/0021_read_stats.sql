@@ -1,4 +1,4 @@
--- 0020_read_stats: who read which page on which UTC day, and daily counts (§18.6, D51).
+-- 0021_read_stats: who read which page on which UTC day, and daily counts (§18.6, D52).
 --
 -- `page_readers` is the only place that ties a person to a page they read: one
 -- row per page, UTC day and signed-in reader, kept 30 days after its day
@@ -14,7 +14,7 @@
 -- `day` is the UTC day number: floor(ms since the epoch / 86 400 000), so
 -- 2026-12-26 is 20813. Windows are plain integer ranges on both engines.
 -- Both tables name the page, so purging a page deletes its rows (§18.4).
--- No API returns a row of `page_readers` (hard rule 9, D51).
+-- No API returns a row of `page_readers` (hard rule 9, D52).
 
 CREATE TABLE page_readers (
   page_id   TEXT NOT NULL REFERENCES pages (id),

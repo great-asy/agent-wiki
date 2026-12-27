@@ -9,6 +9,7 @@
  * | Sessions | past `expires_at` |
  * | Jobs | `done` 7 days, `failed` 30 days after their last update |
  * | App file uploads | 7 days after they were sent (the row; the blob stays) |
+ * | KB checkpoints | past their seven-day expiry (D50) |
  * | Soft-deleted pages | 30 days after `deleted_at` (rows only; blobs stay, see purge-pages.ts) |
  *
  * Versions, renditions and blobs of live pages are kept forever.
@@ -58,7 +59,14 @@ export const DEFAULT_CLEANUP_BATCH = 500;
 export const DEFAULT_PURGE_BATCH = 20;
 
 export type CleanupKind =
-  "idempotency_keys" | "handoffs" | "events" | "sessions" | "jobs" | "blob_uploads" | "pages";
+  | "kb_checkpoints"
+  | "idempotency_keys"
+  | "handoffs"
+  | "events"
+  | "sessions"
+  | "jobs"
+  | "blob_uploads"
+  | "pages";
 
 export interface CleanupOptions {
   db: Db;
@@ -80,6 +88,7 @@ export interface CleanupOptions {
 }
 
 export interface CleanupResult {
+  kb_checkpoints: number;
   idempotency_keys: number;
   handoffs: number;
   events: number;
@@ -140,6 +149,7 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
   const pageLimit = Math.max(1, Math.floor(o.purgeBatchSize ?? DEFAULT_PURGE_BATCH));
   const now = clock.now();
   const result: CleanupResult = {
+    kb_checkpoints: 0,
     idempotency_keys: 0,
     handoffs: 0,
     events: 0,
@@ -287,6 +297,20 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
     ),
   );
 
+  await rows("kb_checkpoints", async (tx) => {
+    const expired = tx.q
+      .selectFrom("kb_checkpoints")
+      .select("checkpoint_hash")
+      .where("expires_at", "<=", now)
+      .limit(limit);
+    return deleted(
+      await tx.q
+        .deleteFrom("kb_checkpoints")
+        .where("checkpoint_hash", "in", expired)
+        .executeTakeFirst(),
+    );
+  });
+
   // Pages last. A page that fails alone is skipped for the rest of the run.
   const skip = new Set<string>();
   const errors = new Set<string>();
@@ -325,7 +349,7 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
   if (total > 0) {
     o.log?.(
       `cleanup: deleted ${result.pages} pages (${result.versions} versions, ${result.comments} comments), ` +
-        `${result.idempotency_keys} idempotency keys, ${result.handoffs} handoffs, ` +
+        `${result.kb_checkpoints} KB checkpoints, ${result.idempotency_keys} idempotency keys, ${result.handoffs} handoffs, ` +
         `${result.events} events, ${result.sessions} sessions, ${result.jobs} jobs, ${result.blob_uploads} uploads`,
     );
   }
