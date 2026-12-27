@@ -87,7 +87,7 @@ awiki server verify --database-url "$DATABASE_URL" --blobs "s3://bucket/blobs?en
 | App file uploads (who sent which file) | 7 days; a file no page has by then must be sent again (blobs stay until GC) |
 | Passes | Not stored (stateless) |
 | Handoffs | Finished ones 90 days; a purged page's handoffs are deleted with it |
-| Events | 90 days (webhook cursors must not fall behind; deliveries older than that are dropped and logged) |
+| Events | 90 days. Drop and log expired outbox rows even for a stalled webhook. Individual deliveries have a 24-hour retry window (D53). |
 | Sessions | until expiry (then deleted) |
 | Jobs | `done` 7 days, `failed` 30 days after their last update |
 

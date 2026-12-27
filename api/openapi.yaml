@@ -2322,6 +2322,101 @@ paths:
         "410": { $ref: "#/components/responses/Gone" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  # ───────────────────────────── Webhooks (D53) ─────────────────────────────
+  /webhooks:
+    get:
+      tags: [events]
+      operationId: listWebhooks
+      summary: List webhook registrations in one administrative scope
+      description: |
+        Omit space for deployment-wide registrations (deployment admins only).
+        Space admins and deployment admins can list one space. Requires read and
+        write scopes and respects token space restrictions. D53.
+      parameters:
+        - { in: query, name: space, schema: { $ref: "#/components/schemas/SpaceName" } }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Registrations without secrets or destination paths.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Webhook" } }
+                  next_cursor: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+    post:
+      tags: [events]
+      operationId: createWebhook
+      summary: Register a public HTTPS receiver for future events
+      description: |
+        Same authorization as listing. The receiver gets an Event as JSON after
+        a fresh permission check. X-Awiki-Event is the event type, X-Awiki-Delivery
+        is stable across retries and X-Awiki-Signature is sha256= followed by
+        lowercase HMAC-SHA256 hex over the exact body using the returned UTF-8 secret.
+        Delivery is at least once with backoff for up to 24 hours (§15.3, D53).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [url, types]
+              properties:
+                space: { $ref: "#/components/schemas/SpaceName" }
+                url: { type: string, format: uri, pattern: "^https://", maxLength: 2048 }
+                types:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items: { $ref: "#/components/schemas/EventType" }
+      responses:
+        "201":
+          description: Save the secret now. It is shown once.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [webhook, secret]
+                properties:
+                  webhook: { $ref: "#/components/schemas/Webhook" }
+                  secret: { type: string, minLength: 32 }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+  /webhooks/{webhook_id}:
+    delete:
+      tags: [events]
+      operationId: deleteWebhook
+      summary: Delete a registration and stop subsequent delivery attempts
+      description: Administer the registration's own scope. Inaccessible ids return 404.
+      parameters:
+        - in: path
+          name: webhook_id
+          required: true
+          schema: { $ref: "#/components/schemas/WebhookId" }
+      responses:
+        "204":
+          description: Removed.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   # ───────────────────────────── KB mounts (D50) ─────────────────────────────
   /changes:
     get:
@@ -4236,6 +4331,24 @@ components:
         scope: { $ref: "#/components/schemas/GrantScope" }
         state: { $ref: "#/components/schemas/AccessRequestState" }
     # ── events (§15, D37) ──
+    WebhookId: { type: string, pattern: "^wh_[0-9a-hjkmnp-tv-z]{12}$" }
+    Webhook:
+      type: object
+      additionalProperties: false
+      required: [id, space, creator, origin, types, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/WebhookId" }
+        space:
+          oneOf: [{ $ref: "#/components/schemas/SpaceRef" }, { type: "null" }]
+        creator: { $ref: "#/components/schemas/UserId" }
+        origin:
+          { type: string, format: uri, description: "HTTPS scheme, host and optional port only." }
+        types:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/EventType" }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
     EventType:
       type: string
       enum:

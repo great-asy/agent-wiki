@@ -28,7 +28,17 @@ Streams resume with `Last-Event-ID` (= `seq`) or `?after=`, filter with `?types=
 
 ## 15.3 Webhooks (v0.5)
 
-Space admins and deployment admins register `POST` endpoints for event types in a space (or the whole deployment, admin only). Delivery: JSON body, `X-Awiki-Signature: sha256=<HMAC of body>`, `X-Awiki-Event`, `X-Awiki-Delivery`; retries with backoff for 24 h; a per-webhook cursor records progress. Payloads are filtered as if read by the webhook's creator.
+Space admins and deployment admins can register a receiver for one space. Omitting the space targets the whole deployment and requires deployment administration (D53). Use `POST /webhooks`, `GET /webhooks?space=…` and `DELETE /webhooks/:id`. The CLI equivalents are `awiki webhook create <url> --types page.created,page.published [--space <name>]`, `awiki webhook ls [--space <name>]` and `awiki webhook rm <id>`.
+
+Receivers get the same Event JSON as a page stream, filtered as the creator at delivery time, with three headers.
+
+| Header | Value |
+| --- | --- |
+| `X-Awiki-Signature` | `sha256=` followed by lowercase hexadecimal HMAC-SHA256 of the exact request body bytes, using the UTF-8 signing secret |
+| `X-Awiki-Event` | The event type |
+| `X-Awiki-Delivery` | `<webhook-id>.<event-id>`, stable across retries |
+
+A 2xx response acknowledges delivery. All other responses and transport failures retry with exponential backoff capped at one hour. After 24 hours from the first attempt, log the expired delivery by id and advance to the next event. Event retention is a separate upper bound (§18.4). A crash after a successful POST can cause another attempt. Verify the body before parsing it and deduplicate by registration and the signed event id.
 
 ## 15.4 Notifications
 
