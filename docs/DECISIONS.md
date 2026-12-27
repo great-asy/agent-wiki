@@ -496,6 +496,15 @@ All configurable (`limits.*`, §18.2).
 - In `oidc-only` mode reject browser and API password sign-in and invite acceptance. Existing sessions and API tokens follow their normal expiry and revocation rules. To recover access, revert to `invite` with console access and use a local admin or bootstrap a fresh admin handle.
 - Why: the provider authenticates a stable subject. Email addresses can be reassigned, and automatically linking them would transfer local access and ownership.
 
+### D53. Administrative webhooks
+
+- Status: **proposed** (#188).
+- One registration belongs to one space, or to the deployment when `space` is omitted. Require the same authority as managing the space, or deployment moderation for deployment subscriptions. Tokens need both read and write, must match any space restriction, and need the admin scope for deployment authority. Recheck this on every management request and delivery. Save the original token id, if any, so expiry, revocation and scope restrictions still apply. Session-created registrations act as their creator independently of that browser session.
+- Require a nonempty set of exact outbox event types. Accept absolute public HTTPS destinations only, with no user information or fragment. Reject local names and nonpublic IP literals. Check the actual address at connection time on every request, including DNS answers. Never follow redirects. Treat destination paths and queries as confidential. Registration responses show only the origin. Keep the full URL in protected database storage and out of logs, including errors.
+- Derive an independent signing secret from the shared pass key and random webhook id with a domain-separated HMAC-SHA256. Return the secret once, only on creation. Use the returned string as UTF-8 key bytes. Do not cache that response in idempotency storage. To rotate, recreate the registration. Recreate registrations after changing the shared key.
+- Start at the newest committed outbox sequence. Each registration has a durable cursor, next due time and expiring exclusive lease (0022). Process events in order. Recheck the creator's current access to the page, its current space and any event-specific restrictions before every attempt. Apply the same rules as page SSE, including management access for deleted pages. Skip hidden or out-of-scope events permanently. Never include a title, body or comment text.
+- Send the JSON Event by HTTPS POST. Use the headers and retry policy in §15.3. A successful response or a deliberate skip advances the cursor. A retry retains the same event and delivery id across restarts. A lease holder must still own the lease when committing progress. Deleting the registration cancels future attempts. A request already sent cannot be recalled.
+
 ### D23. Groups later
 
 - **Recommendation**: no groups in v0.x; grants are per user. A `groups` table with plugin-provided membership (e.g. chat groups, IdP groups) comes after v0.5.
