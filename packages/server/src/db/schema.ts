@@ -231,6 +231,17 @@ export interface VersionFilesTable {
   sha256: string;
 }
 
+/** Completed KB scans (0019, D50). */
+export interface KbCheckpointsTable {
+  checkpoint_hash: string;
+  user_id: string;
+  credential_id: string;
+  scope: string;
+  manifest: string;
+  created_at: number;
+  expires_at: number;
+}
+
 /** PDFs and covers made from a version (0018, D47). */
 export interface VersionExportsTable {
   version_id: string;
@@ -410,6 +421,7 @@ export interface Database {
   version_files: VersionFilesTable;
   blob_uploads: BlobUploadsTable;
   version_exports: VersionExportsTable;
+  kb_checkpoints: KbCheckpointsTable;
   grants: GrantsTable;
   folders: FoldersTable;
   folder_items: FolderItemsTable;
@@ -645,6 +657,15 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
   version_assets: ["version_id", "asset_id"],
   version_files: ["version_id", "sha256"],
   blob_uploads: ["user_id", "sha256", "created_at"],
+  kb_checkpoints: [
+    "checkpoint_hash",
+    "user_id",
+    "credential_id",
+    "scope",
+    "manifest",
+    "created_at",
+    "expires_at",
+  ],
   version_exports: ["version_id", "kind", "sha256", "size", "mime", "created_at"],
   events: ["seq", "id", "type", "page_id", "actor_id", "payload", "created_at"],
   jobs: [
