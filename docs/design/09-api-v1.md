@@ -18,7 +18,7 @@ The contract file is `api/openapi.yaml` (issue #4). This section is what it is w
 | --- | --- |
 | `Page` | `{ id, space: { id, name }, slug, address, url, title, kind, owner: UserRef, visibility, link_edit, display, live: VersionRef, created_at, updated_at, deleted_at, permissions: { read, edit, manage } }` |
 | `Version` | `{ id, number, kind, title, note, size, sha256, author: UserRef, base: VersionRef|null, forced, provenance?, created_at }` (provenance only for managers and the author) |
-| `MergeProposal` | `{ id, state, target: PageLocator, fork: PageLocator|null, base, head (title, sha256, size, assets null once rejected or withdrawn), proposed_by, note, closed_by, closed_note, closed_at, result, created_at, updated_at }` (D55; `Page.forked_from` is `{ page, version }` or null) |
+| `MergeProposal` | `{ id, state, target: PageLocator, fork: PageLocator|null, base, head (title, sha256, size, assets null once rejected or withdrawn; once accepted, assets only those the result shows), proposed_by, note, closed_by, closed_note, closed_at, result, created_at, updated_at }` (D55; `Page.forked_from` is `{ page, version }` or null) |
 | `VersionRef` | `{ id, number }` |
 | `UserRef` | `{ id, handle, display_name }` |
 | `Rendition` | `{ version: VersionRef, title, markdown, data, checks, renderer }` |

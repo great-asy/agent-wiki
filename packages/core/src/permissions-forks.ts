@@ -13,6 +13,7 @@
  * Every refusal that could tell someone that a proposal, a fork or a source
  * exists is `not_found`, the same answer as for an id that was never used.
  */
+import type { MergeProposalState } from "./forks.js";
 import {
   type Actor,
   accessLevel,
@@ -65,8 +66,9 @@ export function canSeeForkSource(actor: Actor, source: PageAccess | null): boole
 /**
  * Why `actor` may not see a merge proposal from `fork` to `target`, or null.
  * This also decides its comparison, its head's content and assets, its events
- * and its notifications (what is shown in which state is `showsHead` in
- * `forks.ts`). Two kinds of people see it:
+ * and its notifications (what is shown in which state is `showsHead`,
+ * `showsHeadContent` and `shownHeadAssets` in `forks.ts`). Two kinds of people
+ * see it:
  *
  * - **Reviewers**: whoever may edit the target (`accessLevel` edit or manage,
  *   before token scopes). Readers of the target who can't edit it don't see
@@ -144,10 +146,9 @@ export function proposalUpdateDenial(
  * must see the proposal, and is then told `forbidden` with `need: "manage"`;
  * not seeing it is `not_found`.
  *
- * Withdrawing must not tell a caller who can't see the proposal
- * (`canViewProposal` false) anything about the target, so the route answers
- * them `204` with no body, whether the proposal was open (and is now
- * withdrawn) or had already been closed; callers who see it get the proposal.
+ * This decides only whether the withdrawal happens. What the route answers is
+ * `withdrawOutcome`: a caller who can't see the proposal is never shown this
+ * denial.
  */
 export function proposalWithdrawDenial(
   actor: Actor,
@@ -161,6 +162,61 @@ export function proposalWithdrawDenial(
   const view = proposalViewDenial(actor, target, fork);
   if (view) return view;
   return { code: "forbidden", need: "manage" };
+}
+
+/** The proposal a withdraw names, as the route found it; null for an id it doesn't know. */
+export interface WithdrawTarget {
+  state: MergeProposalState;
+  target: PageAccess;
+  fork: PageAccess | null;
+}
+
+/**
+ * What `POST /merge-proposals/{id}/withdraw` answers (`withdrawn` is whether
+ * it also withdraws the proposal):
+ *
+ * - `401`: anonymous. `403` (`reason: "scope"`): a token without `read` or
+ *   `share`. Both are decided before the proposal is looked up.
+ * - A caller who sees the proposal (`canViewProposal`): `200` (it is withdrawn
+ *   now), `409 proposal_state` if it isn't open, or `403 need: "manage"` if they
+ *   may not withdraw it (`proposalWithdrawDenial`).
+ * - **Everyone else gets `204`, no body**, whatever the id names: nothing, or a
+ *   proposal open, accepted, rejected or withdrawn, on a live or deleted
+ *   target, kept or due for cleanup. Only when it is open and the caller passes
+ *   `proposalWithdrawDenial` is it withdrawn. So the answer never says whether
+ *   the id exists, whether the target's editors decided, or when (D55).
+ */
+export type WithdrawAnswer =
+  | { status: 401 }
+  | { status: 403; denial: Denial }
+  | { status: 200 }
+  | { status: 409; reason: "proposal_state"; state: MergeProposalState }
+  | { status: 204 };
+
+export function withdrawOutcome(
+  actor: Actor,
+  proposal: WithdrawTarget | null,
+): { answer: WithdrawAnswer; withdrawn: boolean } {
+  if (actor.kind === "anonymous") return { answer: { status: 401 }, withdrawn: false };
+  for (const scope of ["read", "share"] as const)
+    if (!hasScope(actor, scope))
+      return {
+        answer: { status: 403, denial: { code: "forbidden", need: scope, reason: "scope" } },
+        withdrawn: false,
+      };
+  if (proposal === null) return { answer: { status: 204 }, withdrawn: false };
+  const { state, target, fork } = proposal;
+  const may = proposalWithdrawDenial(actor, target, fork) === null;
+  if (!canViewProposal(actor, target, fork))
+    return { answer: { status: 204 }, withdrawn: may && state === "open" };
+  if (!may)
+    return {
+      answer: { status: 403, denial: { code: "forbidden", need: "manage" } },
+      withdrawn: false,
+    };
+  if (state !== "open")
+    return { answer: { status: 409, reason: "proposal_state", state }, withdrawn: false };
+  return { answer: { status: 200 }, withdrawn: true };
 }
 
 /**

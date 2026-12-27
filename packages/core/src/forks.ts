@@ -30,12 +30,10 @@ export const MERGE_PROPOSAL_STATES = ["open", "accepted", "rejected", "withdrawn
 export type MergeProposalState = (typeof MERGE_PROPOSAL_STATES)[number];
 
 /**
- * States in which a proposal still shows its head's content (D55): the head's
- * title, hash, size and assets in `GET`, and the `compare`, `content` and
- * `assets` routes. Once rejected or withdrawn, the fork's content is no longer
- * shown to anyone through the proposal (those routes answer `409
- * proposal_state`); an accepted head stays, since what it brought is in the
- * target already and it is the next proposal's merge base.
+ * States in which `GET` still describes the head (D55): its title, hash, size
+ * and `head.assets`. Once rejected or withdrawn these are `null`. An accepted
+ * head keeps them (it is the next proposal's merge base), but only what
+ * `HEAD_CONTENT_STATES` and `shownHeadAssets` allow is served.
  */
 export const HEAD_SHOWN_STATES = [
   "open",
@@ -44,6 +42,45 @@ export const HEAD_SHOWN_STATES = [
 
 export function showsHead(state: MergeProposalState): boolean {
   return (HEAD_SHOWN_STATES as readonly string[]).includes(state);
+}
+
+/**
+ * States in which the head's body is served (`compare`, `content`): only while
+ * the proposal is open. Once it is closed, accepted included, those routes
+ * answer `409 proposal_state`: what an accept took is in the target's version,
+ * and what the reviewer left out of it is not shown to the target's present and
+ * future editors any more (D55).
+ */
+export const HEAD_CONTENT_STATES = ["open"] as const satisfies readonly MergeProposalState[];
+
+export function showsHeadContent(state: MergeProposalState): boolean {
+  return (HEAD_CONTENT_STATES as readonly string[]).includes(state);
+}
+
+/**
+ * The assets a proposal lists in `head.assets` and serves at
+ * `/merge-proposals/{id}/assets/{asset_id}` (D55), or null when it serves none:
+ *
+ * - `open`: every asset the head version shows (its `version_assets`).
+ * - `accepted`: only those of them that the version accepting made or kept
+ *   (`result`) shows too, so an asset the reviewer left out stops being
+ *   reachable.
+ * - `rejected`, `withdrawn`: none (`null`; the route answers `409
+ *   proposal_state`).
+ *
+ * Order follows `headAssets`. `resultAssets` is ignored unless accepted.
+ */
+export function shownHeadAssets(
+  state: MergeProposalState,
+  headAssets: readonly string[],
+  resultAssets: readonly string[],
+): string[] | null {
+  if (state === "open") return [...headAssets];
+  if (state === "accepted") {
+    const inResult = new Set(resultAssets);
+    return headAssets.filter((a) => inResult.has(a));
+  }
+  return null;
 }
 
 /**

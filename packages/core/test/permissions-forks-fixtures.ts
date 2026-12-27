@@ -87,13 +87,24 @@ export const ACTORS: Actor[] = [
 const RELATIONS: Relation[] = ["none", "grant_read", "grant_edit", "space_editor", "owner"];
 const VISIBILITY: Visibility[] = ["private", "password", "internal", "public"];
 
-/** Every relation × visibility × deleted × link_edit. */
-export function pages(id: string, spaceId: string): PageAccess[] {
-  const out: PageAccess[] = [];
+export interface LabelledPage {
+  rel: Relation;
+  visibility: Visibility;
+  page: PageAccess;
+}
+
+/** Every relation × visibility × deleted × link_edit, with how each was made. */
+export function labelledPages(id: string, spaceId: string): LabelledPage[] {
+  const out: LabelledPage[] = [];
   for (const rel of RELATIONS)
     for (const v of VISIBILITY)
       for (const deleted of [false, true])
         for (const linkEdit of [false, true])
-          out.push(page(id, spaceId, rel, v, deleted, linkEdit));
+          out.push({ rel, visibility: v, page: page(id, spaceId, rel, v, deleted, linkEdit) });
   return out;
+}
+
+/** Every relation × visibility × deleted × link_edit. */
+export function pages(id: string, spaceId: string): PageAccess[] {
+  return labelledPages(id, spaceId).map((p) => p.page);
 }

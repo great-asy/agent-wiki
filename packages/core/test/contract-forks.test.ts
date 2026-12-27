@@ -4,12 +4,16 @@ import { parse } from "yaml";
 import {
   CLOSED_PROPOSAL_RETENTION_DAYS,
   FORKABLE_KINDS,
+  HEAD_CONTENT_STATES,
   HEAD_SHOWN_STATES,
   MERGE_PROPOSAL_CLOSED_NOTE_MAX,
   MERGE_PROPOSAL_NOTE_MAX,
   MERGE_PROPOSAL_STATES,
   MERGE_STATUSES,
+  type MergeProposalState,
+  shownHeadAssets,
   showsHead,
+  showsHeadContent,
 } from "../src/forks.js";
 import { ID_PREFIXES } from "../src/ids.js";
 
@@ -212,11 +216,49 @@ describe("closed proposals stop showing the fork's content (D55)", () => {
       expect(nullable(head.properties[f]), f).toBe(false);
   });
 
-  it("answers the head's content routes with 409 once it isn't shown", () => {
-    for (const [name, o] of HEAD_ROUTES) {
-      expect(o.responses["409"], name).toEqual(response("Conflict"));
-      expect(o.description.replace(/\s+/g, " "), name).toContain('"proposal_state"');
+  it("answers the head's content routes with 409 proposal_state once it isn't served", () => {
+    for (const [name, o] of HEAD_ROUTES)
+      expect(o.responses["409"], name).toEqual(response("ProposalNotShown"));
+    type Example = {
+      value: {
+        error: {
+          code: string;
+          details: { reason: string; proposal: { state: string; result?: unknown } };
+        };
+      };
+    };
+    const examples: Record<string, Example> =
+      spec.components.responses.ProposalNotShown.content["application/json"].examples;
+    // One example per closed state that stops a route, each of them a closed state.
+    expect(Object.keys(examples).sort()).toEqual(["accepted", "rejected"]);
+    for (const [name, ex] of Object.entries(examples)) {
+      const { code, details } = ex.value.error;
+      expect(code, name).toBe("conflict");
+      expect(details.reason, name).toBe("proposal_state");
+      expect(details.proposal.state, name).toBe(name);
+      expect(showsHeadContent(details.proposal.state as MergeProposalState), name).toBe(false);
     }
+    expect(examples.accepted?.value.error.details.proposal.result).toBeDefined();
+  });
+
+  it("serves the head's body only while open, and an accepted head's assets only as far as its result shows them", () => {
+    expect([...HEAD_CONTENT_STATES]).toEqual(["open"]);
+    for (const s of HEAD_CONTENT_STATES) expect(showsHead(s), s).toBe(true);
+    const head = ["ast_a", "ast_b", "ast_c"];
+    const result = ["ast_c", "ast_x", "ast_a"];
+    const want: Record<MergeProposalState, string[] | null> = {
+      open: ["ast_a", "ast_b", "ast_c"],
+      accepted: ["ast_a", "ast_c"],
+      rejected: null,
+      withdrawn: null,
+    };
+    for (const s of MERGE_PROPOSAL_STATES)
+      expect(shownHeadAssets(s, head, result), s).toEqual(want[s]);
+    // An accept that kept the live version, which shows none of the head's assets.
+    expect(shownHeadAssets("accepted", head, [])).toEqual([]);
+    // Wherever the list isn't null, GET shows the head's other fields too.
+    for (const s of MERGE_PROPOSAL_STATES)
+      expect(shownHeadAssets(s, head, result) !== null, s).toBe(showsHead(s));
   });
 
   it("deletes rejected and withdrawn proposals as long after closing as the trash keeps a page", () => {
@@ -251,11 +293,15 @@ describe("assets in a proposal (D55)", () => {
 describe("withdrawing after losing the target (D55)", () => {
   const withdraw = op(`${MP}/withdraw`, "post");
 
-  it("answers a fork manager who can't see the proposal 204 with no body", () => {
+  it("answers everyone who can't see the proposal 204 with no body, and never 404", () => {
     expect(withdraw.responses["204"]).toBeDefined();
     expect(withdraw.responses["204"].content).toBeUndefined();
     const ok = withdraw.responses["200"].content as Record<string, { schema: unknown }>;
     expect(ok["application/json"].schema).toEqual(ref("MergeProposal"));
+    // The statuses withdrawOutcome can give, plus the idempotency and server ones.
+    expect(Object.keys(withdraw.responses).sort()).toEqual(
+      ["200", "204", "401", "403", "409", "422", "500"].sort(),
+    );
   });
 
   it("lets PATCH stay on the target's side: it has no 204", () => {

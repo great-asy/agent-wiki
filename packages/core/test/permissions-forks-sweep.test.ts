@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   type Actor,
-  accessLevel,
   canCreateIn,
   canEdit,
   canManage,
@@ -21,10 +20,13 @@ import {
 import {
   ACTORS,
   FORK,
+  type LabelledPage,
+  labelledPages,
   mySpace,
   OTHER,
   othersSpace,
   pages,
+  type Relation,
   SOURCE,
   SPACE_F,
   SPACE_S,
@@ -68,16 +70,49 @@ describe("privacy sweep (hard rules 6 and 9)", () => {
       }
   });
 
-  it("shows a proposal only to the target's editors and to the fork's managers", () => {
+  it("shows a proposal exactly to the target's editors and to the fork's managers", () => {
+    // Written out from §12.11 for the fixture's actors and pages, not from the
+    // predicates: who edits a target, who manages a fork.
+    const EDITS: Record<Relation, boolean> = {
+      none: false,
+      grant_read: false,
+      grant_edit: true,
+      space_editor: true,
+      owner: true,
+    };
+    const user = (a: Actor) => (a.kind === "user" ? a : null);
+    const reaches = (a: Actor, spaceId: string) => {
+      const t = user(a)?.token;
+      return !t || ((t.spaceId === null || t.spaceId === spaceId) && t.scopes.includes("read"));
+    };
+    const admin = (a: Actor) => user(a)?.role === "admin" && !user(a)?.token;
+    const reviews = (a: Actor, t: LabelledPage) =>
+      user(a) !== null &&
+      (admin(a) ||
+        EDITS[t.rel] ||
+        (t.page.linkEdit &&
+          (t.visibility === "internal" || t.visibility === "public") &&
+          user(a)?.role === "member"));
+    const managesFork = (a: Actor, f: LabelledPage | null) =>
+      f !== null &&
+      !f.page.deleted &&
+      user(a) !== null &&
+      reaches(a, SPACE_F) &&
+      (admin(a) || f.rel === "owner");
+    const forkLabels: (LabelledPage | null)[] = [null, ...labelledPages(FORK, SPACE_F)];
+    let seen = 0;
     for (const a of ACTORS)
-      for (const t of targets)
-        for (const f of forks) {
-          if (!canViewProposal(a, t, f)) continue;
-          const level = accessLevel(a, t);
-          const reviewer = level === "edit" || level === "manage";
-          const forkSide = f !== null && canRead(a, f) && accessLevel(a, f) === "manage";
-          expect(reviewer || forkSide).toBe(true);
+      for (const t of labelledPages(SOURCE, SPACE_S))
+        for (const f of forkLabels) {
+          const expected =
+            !t.page.deleted &&
+            reaches(a, SPACE_S) &&
+            (reviews(a, t) || (managesFork(a, f) && canRead(a, t.page)));
+          const got = canViewProposal(a, t.page, f?.page ?? null);
+          expect(got, `${JSON.stringify(a)} ${t.rel}/${t.visibility} ${f?.rel}`).toBe(expected);
+          if (got) seen++;
         }
+    expect(seen).toBeGreaterThan(0);
   });
 
   it("lets only the target's editors decide and only the fork's managers change", () => {
