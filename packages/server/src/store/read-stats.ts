@@ -183,7 +183,8 @@ export function shownWindow(exact: { readers: number; reads: number }): ReadWind
 
 /**
  * The exact numbers under the 7- and 30-day windows ending at `through`:
- * distinct people from `page_readers`, reader-days from `page_reads`.
+ * distinct people from `page_readers`, reader-days from `page_reads`, with
+ * the people capped at the reader-days (`consistent`, below).
  */
 export async function exactReadCounts(ctx: Ctx, pageId: string, through: number) {
   const from30 = through - 29;
@@ -213,10 +214,24 @@ export async function exactReadCounts(ctx: Ctx, pageId: string, through: number)
     .where("day", "<=", through)
     .executeTakeFirstOrThrow();
   return {
-    last_7_days: { readers: Number(people.r7), reads: Number(days.d7 ?? 0) },
-    last_30_days: { readers: Number(people.r30), reads: Number(days.d30 ?? 0) },
+    last_7_days: consistent(Number(people.r7), Number(days.d7 ?? 0)),
+    last_30_days: consistent(Number(people.r30), Number(days.d30 ?? 0)),
   };
 }
+
+/**
+ * `reads ≥ readers` between folds too. A late read (a slow clock, a request
+ * in flight over midnight) can land on a day up to `through` that is already
+ * folded: it adds a person to `page_readers` at once, but its reader-day only
+ * reaches `page_reads` with the next fold. Until then `readers` is capped at
+ * `reads`, and the threshold applies to the capped number, so the window
+ * waits for the fold like the reads do. Both inputs are the same for every
+ * caller, and `reads` is shown anyway, so the cap reveals nothing new.
+ */
+const consistent = (readers: number, reads: number) => ({
+  readers: Math.min(readers, reads),
+  reads,
+});
 
 /**
  * The counts for a page whose `canRead` the caller has passed. Before the

@@ -61,7 +61,7 @@ export async function updateSharing(
   return { visibility: page.visibility, link_edit: page.link_edit };
 }
 
-/** A read-count window (D54): both numbers, multiples of 5, or both null (fewer than 6 readers). */
+/** A read-count window (D54): both numbers, multiples of 5, or both null (not shown). */
 export type ReadWindow = { readers: number; reads: number } | { readers: null; reads: null };
 
 export interface PageReads {

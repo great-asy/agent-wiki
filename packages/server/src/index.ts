@@ -6,6 +6,7 @@ import { OutboxTail } from "./events/tail.js";
 import { ANONYMOUS, authMiddleware } from "./http/auth.js";
 import type { AppDeps, AppEnv } from "./http/env.js";
 import { loginLimiter } from "./http/login-limiter.js";
+import { ReadRecorder } from "./http/record-read.js";
 import { accountRoutes } from "./routes/accounts.js";
 import { assetRoutes } from "./routes/assets.js";
 import { authRoutes } from "./routes/auth.js";
@@ -41,7 +42,9 @@ export type { AppDeps, AppEnv, Auth } from "./http/env.js";
  * `app.request`. Without `deps` only the health route exists, which is what
  * the process-level tests need before a database is configured.
  */
-export function createApp(deps?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
+export function createApp(given?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
+  // Every route that counts a read records through the same recorder.
+  const deps = given && { ...given, reads: given.reads ?? new ReadRecorder(given) };
   const app = new Hono<AppEnv>();
   app.use(async (c, next) => {
     const requestId = newId("request");
@@ -129,6 +132,7 @@ export * from "./content/pass.js";
 export * from "./db/connect.js";
 export * from "./db/migrate.js";
 export type { Database } from "./db/schema.js";
+export { ReadRecorder } from "./http/record-read.js";
 export * from "./jobs/index.js";
 export { Embedder, type EmbeddingsConfig } from "./search/embedder.js";
 export { SearchIndexer } from "./search/indexer.js";

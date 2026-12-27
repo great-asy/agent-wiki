@@ -57,8 +57,8 @@ for (const engine of ENGINES) {
       t.clock.t = day * DAY_MS + hour * HOUR + minute * 60_000;
     };
 
-    async function person(o: { role?: "member" | "visitor" } = {}) {
-      const u = await t.user(o);
+    async function person() {
+      const u = await t.user();
       const cookie = await t.signIn(u.handle);
       const send = (
         method: string,
@@ -90,7 +90,9 @@ for (const engine of ENGINES) {
       return res.json.page.id as string;
     }
 
+    /** The page's `page_readers` rows, once the reads served so far are written. */
     async function rows(pageId: string) {
+      await t.readsWritten();
       return t
         .db()
         .kysely.selectFrom("page_readers")
@@ -109,6 +111,7 @@ for (const engine of ENGINES) {
 
     /** Folds as the hourly job would at 01:00 UTC on `day` + 1, then goes back to `day` + 1 noon. */
     async function foldAfter(day: number) {
+      await t.readsWritten();
       at(day + 1, 1);
       await runReadFold({ db: t.db(), clock: t.clock });
       at(day + 1, 12);
@@ -178,6 +181,8 @@ for (const engine of ENGINES) {
       expect((await reader.rendition(id, "", { "Sec-Purpose": "prefetch" })).status).toBe(200);
       expect((await reader.shell(id, { "Sec-Purpose": "prefetch;prerender" })).status).toBe(200);
       expect((await reader.shell(id, { Purpose: "prefetch" })).status).toBe(200);
+      // `HEAD` reaches the shell's GET handler but opens nothing.
+      expect((await t.call("HEAD", `/p/${id}`, { cookie: reader.cookie })).status).toBe(200);
       // Anonymous readers of a public page.
       expect((await t.call("GET", `/api/v1/pages/${id}/rendition`)).status).toBe(200);
       // Someone who can't read the page.
@@ -206,6 +211,7 @@ for (const engine of ENGINES) {
         try {
           expect((await reader.rendition(id)).status).toBe(200);
           expect((await reader.shell(id)).status).toBe(200);
+          await t.readsWritten();
         } finally {
           await sql`DROP TRIGGER fail_reads`.execute(t.db().kysely);
         }
@@ -294,6 +300,63 @@ for (const engine of ENGINES) {
         last_7_days: HIDDEN,
         last_30_days: { readers: 5, reads: 15 },
       });
+    });
+
+    // On Postgres a write can be held up alone (a row lock); SQLite's one
+    // connection would hold up the request's own queries too.
+    it.runIf(engine.name === "pg")("serves the read without waiting for its write", async () => {
+      const d = freshDay();
+      const owner = await person();
+      const reader = await person();
+      const id = await publish(owner);
+      // An uncommitted insert of the same row: the read's insert has to wait for it.
+      const tx = await t.db().kysely.startTransaction().execute();
+      await tx
+        .insertInto("page_readers")
+        .values({ page_id: id, day: d, user_id: reader.user.id })
+        .execute();
+      try {
+        const timeout = new Promise<"waited">((r) => setTimeout(() => r("waited"), 3000));
+        for (const read of [() => reader.rendition(id), () => reader.shell(id)]) {
+          const res = await Promise.race([read(), timeout]);
+          expect(res === "waited" ? res : res.status).toBe(200);
+        }
+      } finally {
+        await tx.rollback().execute();
+      }
+      expect(await rows(id)).toEqual([{ day: d, user_id: reader.user.id }]);
+    });
+
+    it("keeps reads ≥ readers when a late read lands on a day already folded", async () => {
+      const d = freshDay();
+      const owner = await person();
+      const crowd = await people(6);
+      const late = await people(4);
+      const outsider = await person();
+      const id = await publish(owner);
+      // 6 people on day d, 3 of them again on d + 1: 6 readers, 9 reads.
+      for (const p of crowd) await p.rendition(id);
+      at(d + 1, 9);
+      for (const p of crowd.slice(0, 3)) await p.rendition(id);
+      await foldAfter(d + 1);
+      expect((await outsider.reads(id)).json.last_30_days).toEqual({ readers: 5, reads: 5 });
+
+      // 4 more people whose reads were served on d + 1 (a slow clock, a request in
+      // flight over midnight) and written after its fold: 10 people, still 9 folded reads.
+      at(d + 1, 23, 59);
+      for (const p of late) await p.rendition(id);
+      at(d + 2, 0, 30);
+      expect((await rows(id)).filter((r) => r.day === d + 1)).toHaveLength(7);
+      const between = (await outsider.reads(id)).json;
+      expect(between.through).toBe(dayDate(d + 1));
+      for (const w of [between.last_7_days, between.last_30_days]) {
+        expect(w.reads).toBeGreaterThanOrEqual(w.readers);
+        expect(w).toEqual({ readers: 5, reads: 5 });
+      }
+
+      // The next fold picks them up: 10 readers, 13 reads.
+      await foldAfter(d + 2);
+      expect((await outsider.reads(id)).json.last_30_days).toEqual({ readers: 10, reads: 10 });
     });
 
     it("keeps the counts to people who can read the page now, and names nobody", async () => {

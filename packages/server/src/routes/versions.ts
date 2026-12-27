@@ -173,7 +173,8 @@ export function versionRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       renderer: RENDERER,
     };
     // A full rendition, any section, is a read (D54); data and checks aren't.
-    if (format === "full") await countRead(c, deps, c.get("auth").actor, page.id);
+    // Written in the background: the response doesn't wait for it.
+    if (format === "full") countRead(c, deps, c.get("auth").actor, page.id);
     return c.json(body);
   });
 

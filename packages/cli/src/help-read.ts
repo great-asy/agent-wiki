@@ -85,8 +85,11 @@ A read is opening the page in the browser or awiki read (not --data or
 --check), by a signed-in person; reopening it the same UTC day adds nothing.
 KB mounts, metadata, pull, search and anonymous visitors are not reads.
 Numbers are rounded down to a multiple of 5 ("5+" means 5 to 9). A window
-read by fewer than 6 different people shows null for both numbers. The
-answer never says who read the page or when.
+shows only once 6 or more different people have read the page in it, on
+counted days; otherwise both numbers are null ("not shown"). Null doesn't
+mean few readers: a page published after "through", or a server whose
+hourly count hasn't run yet, shows null too. The answer never says who
+read the page or when.
 
 ${PAGE}
 

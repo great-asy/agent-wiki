@@ -169,8 +169,9 @@ export function readerRoutes(
       );
     }
     const res = await shellPage(c, deps, loaded.page, loaded.access, version, actor, shell);
-    // Opening the page in the reader is a read (D54); counted once the shell is ready.
-    await countRead(c, deps, actor, loaded.page.id);
+    // Opening the page in the reader is a read (D54); counted once the shell is
+    // ready, written in the background so the response doesn't wait for it.
+    countRead(c, deps, actor, loaded.page.id);
     return res;
   });
 

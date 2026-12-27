@@ -8,6 +8,7 @@ import type { SessionsTable, TokensTable, UsersTable } from "../db/schema.js";
 import type { SearchIndexer } from "../search/indexer.js";
 import type { Vectors } from "../search/vectors.js";
 import type { Clock } from "../store/tx.js";
+import type { ReadRecorder } from "./record-read.js";
 
 /** What the routes run against. Tests pass an in-memory SQLite DB and a temp blob dir. */
 export interface AppDeps {
@@ -22,6 +23,8 @@ export interface AppDeps {
   captions?: Captions;
   /** The headless browser for PDFs, covers and the text of apps, when there is one (§14.7). */
   chromium?: Chromium;
+  /** Writes counted reads in the background (D54). `createApp` makes one when absent. */
+  reads?: ReadRecorder;
 }
 
 /** Who is calling, as decided by the auth middleware (§4.4 step 1). */

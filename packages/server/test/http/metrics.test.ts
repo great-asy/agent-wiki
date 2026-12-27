@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { enqueueJob } from "../../src/index.js";
+import {
+  dayOf,
+  enqueueJob,
+  markFolded,
+  READ_FOLD_MARK_KEY,
+  READ_FOLD_MARK_TYPE,
+} from "../../src/index.js";
 import { isPrivateAddress } from "../../src/routes/metrics.js";
 import { ENGINES, uniq } from "../store/harness.js";
 import { CONFIG, useApp } from "./app.js";
@@ -43,6 +49,20 @@ for (const engine of ENGINES) {
       const body = await res.text();
       expect(body).toContain("# TYPE awiki_jobs gauge");
       expect(body).toContain(`awiki_jobs{type="${type}",state="queued"} 2`);
+    });
+
+    it("doesn't count the read fold's `through` marker as a job (#192)", async () => {
+      await markFolded(t.ctx(), dayOf(t.clock.now()) - 1);
+      const marker = await t
+        .db()
+        .kysely.selectFrom("jobs")
+        .select("type")
+        .where("key", "=", READ_FOLD_MARK_KEY)
+        .executeTakeFirst();
+      expect(marker?.type).toBe(READ_FOLD_MARK_TYPE);
+      const body = await (await fromIp("10.0.0.5")).text();
+      expect(body).toContain("# TYPE awiki_jobs gauge");
+      expect(body).not.toContain(READ_FOLD_MARK_TYPE);
     });
 
     it("refuses public clients without an admin token", async () => {

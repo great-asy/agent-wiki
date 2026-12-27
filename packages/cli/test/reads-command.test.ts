@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createUser, hashPassword, runReadFold, transaction } from "@awiki/server";
 import { describe, expect, it } from "vitest";
-import { cli, clock, db, PASSWORD, useRealServer } from "./helpers/real-server.js";
+import { cli, clock, db, PASSWORD, readsWritten, useRealServer } from "./helpers/real-server.js";
 
 /** `awiki reads` (D54, #192), and reads that the CLI's own fetches do or don't add. */
 useRealServer();
@@ -10,7 +10,13 @@ useRealServer();
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 
+const NOTE = (through: string) =>
+  `Not shown: a count appears only once 6 or more people have read the page in that window, on UTC days that are over and counted (up to ${through}).`;
+const dayDate = (day: number) => new Date(day * DAY).toISOString().slice(0, 10);
+
+/** The page's `page_readers` rows, once the reads served so far are written. */
 async function readerRows(pageId: string) {
+  await readsWritten();
   return db.kysely
     .selectFrom("page_readers")
     .select(["day", "user_id"])
@@ -42,10 +48,19 @@ describe("awiki reads", () => {
     await a.j("read", id, "--data");
     expect(await readerRows(id)).toHaveLength(6);
 
-    // Nothing folded yet for that day: hidden, through the day before yesterday.
+    // Published today, nothing counted for it yet: hidden, through a day before
+    // it existed. The words don't make that "few readers" (6 people read it).
     const before = await a.j("reads", id);
     expect(before.last_30_days).toEqual({ readers: null, reads: null });
+    const hiddenText = await a.r("reads", id);
+    expect(hiddenText.stdout.trim().split("\n").slice(1)).toEqual([
+      "last 7 days:   not shown",
+      "last 30 days:  not shown",
+      NOTE(before.through),
+    ]);
+    expect(hiddenText.stdout).not.toMatch(/fewer|less than/i);
 
+    await readsWritten();
     clock.t = (day + 1) * DAY + HOUR;
     await runReadFold({ db, clock });
     const got = await a.j("reads", "./report.md");
@@ -58,7 +73,12 @@ describe("awiki reads", () => {
     expect(await readers[3]?.j("reads", id)).toEqual(got);
     const human = await a.r("reads", id);
     expect(human.code).toBe(0);
-    expect(human.stdout).toContain("last 7 days:   5+ readers, 5+ reads");
+    // Both windows, readers and reads, no note: the words the reader's menu uses.
+    expect(human.stdout.trim().split("\n")).toEqual([
+      `${id}  UTC days up to ${dayDate(day)}`,
+      "last 7 days:   5+ readers, 5+ reads",
+      "last 30 days:  5+ readers, 5+ reads",
+    ]);
     for (const h of ["alice", "bob", ...handles]) expect(human.stdout).not.toContain(h);
 
     // Someone who can't read it: not_found on stderr as JSON, non-zero exit.

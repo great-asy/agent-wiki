@@ -2,36 +2,32 @@
  * `awiki reads <page>` (D54, #192): how many people read a page in the last
  * 7 and 30 finished UTC days, as `GET /pages/:id/reads` gives them. The
  * answer names nobody and carries no text written by others, so nothing is
- * wrapped as untrusted.
+ * wrapped as untrusted. The words are core's `readsSummary`, the same as the
+ * reader's ⋯ menu.
  */
+import { type ReadCounts, readsSummary } from "@awiki/core";
 import { type ParsedArgs, stringFlag } from "../args.js";
 import { type Ctx, emit, type Output } from "../context.js";
 import { resolvePage } from "../target.js";
 
 export const READS_FLAGS = {} as const;
 
-type Window = { readers: number; reads: number } | { readers: null; reads: null };
-
-export interface PageReads {
+export interface PageReads extends ReadCounts {
   page: string;
-  through: string;
-  last_7_days: Window;
-  last_30_days: Window;
 }
 
-/** `5+ readers, 10+ reads` (counts are rounded down to a multiple of 5), or why there's no number. */
-export function windowText(w: Window): string {
-  if (w.readers === null) return "not shown (fewer than 6 people read it)";
-  return `${w.readers}+ readers, ${w.reads}+ reads`;
+/** The human output: the span, one line per window, and the note when one is not shown. */
+export function readsText(body: PageReads): string {
+  const s = readsSummary(body);
+  return [
+    `${body.page}  ${s.span}`,
+    ...s.windows.map((w) => `${`${w.label}:`.padEnd(14)} ${w.text}`),
+    ...(s.note ? [s.note] : []),
+  ].join("\n");
 }
 
 export async function reads(ctx: Ctx, args: ParsedArgs): Promise<Output> {
   const t = await resolvePage(ctx, args.positionals[0], stringFlag(args, "server"));
   const { body } = await t.client.request<PageReads>("GET", `/pages/${t.page}/reads`);
-  const human = [
-    `${body.page}  UTC days up to ${body.through}`,
-    `last 7 days:   ${windowText(body.last_7_days)}`,
-    `last 30 days:  ${windowText(body.last_30_days)}`,
-  ].join("\n");
-  return emit(ctx, body, human);
+  return emit(ctx, body, readsText(body));
 }

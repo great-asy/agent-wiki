@@ -206,6 +206,13 @@ describe("shutDown", () => {
         },
       ],
       indexer: { close: async () => void events.push("indexer closed") },
+      // Counted reads still being written finish before the database goes.
+      reads: {
+        close: async () => {
+          await new Promise((r) => setTimeout(r, 20));
+          events.push("reads written");
+        },
+      },
       jobs: {
         close: async (ms) => {
           events.push(`jobs closing ${ms}`);
@@ -218,7 +225,13 @@ describe("shutDown", () => {
     expect(events).toEqual(["jobs closing 8000"]);
     endConnections();
     await done;
-    expect(events).toEqual(["jobs closing 8000", "http closed", "indexer closed", "db closed"]);
+    expect(events).toEqual([
+      "jobs closing 8000",
+      "http closed",
+      "indexer closed",
+      "reads written",
+      "db closed",
+    ]);
   });
 
   it("closes the database only after running jobs were handed back", async () => {
