@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, realpath, unlink } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rmdir, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { AwikiError, type KbUpsert } from "@awiki/core";
 import type { Ctx } from "../context.js";
@@ -94,12 +94,34 @@ export async function loadMount(ctx: Ctx, dir: string): Promise<Manifest> {
   return JSON.parse(text);
 }
 
-export async function verifyFile(dir: string, name: string, expected: string) {
-  const file = join(dir, name);
-  const stat = await lstat(file).catch((err) => {
+/** Mounts manage root files and files exactly one directory below the root. */
+function parentOf(name: string) {
+  const parts = name.split("/");
+  if (
+    parts.length > 2 ||
+    parts.some((s) => !/^[a-zA-Z0-9._-]+$/.test(s) || s === "." || s === "..")
+  ) {
+    throw unsafe("Invalid managed file path.");
+  }
+  return parts.length === 2 ? parts[0] : undefined;
+}
+
+async function statIfPresent(path: string) {
+  return lstat(path).catch((err) => {
     if (missing(err)) return null;
     throw err;
   });
+}
+
+export async function verifyFile(dir: string, name: string, expected: string) {
+  const parent = parentOf(name);
+  if (parent) {
+    const stat = await statIfPresent(join(dir, parent));
+    if (!stat) return false;
+    if (!stat.isDirectory()) throw unsafe(`A managed directory was replaced: ${parent}`);
+  }
+  const file = join(dir, name);
+  const stat = await statIfPresent(file);
   if (!stat) return false;
   if (!stat.isFile() || digest(await readFile(file)) !== expected) {
     throw unsafe(`A managed file was changed or replaced: ${name}`);
@@ -107,13 +129,26 @@ export async function verifyFile(dir: string, name: string, expected: string) {
   return true;
 }
 
-export async function unmount(ctx: Ctx, dir: string) {
-  const m = await loadMount(ctx, dir);
+/** Preflight the whole group before unlinking. Keep unrelated files in section directories. */
+export async function removeManagedFiles(dir: string, hashes: Record<string, string>) {
   const files = [];
-  for (const [name, hash] of Object.entries(m.hashes)) {
+  const parents = new Set<string>();
+  for (const [name, hash] of Object.entries(hashes)) {
     if (await verifyFile(dir, name, hash)) files.push(name);
+    const parent = parentOf(name);
+    if (parent) parents.add(parent);
   }
   for (const name of files) await unlink(join(dir, name));
+  for (const parent of parents) {
+    await rmdir(join(dir, parent)).catch((err) => {
+      if (!missing(err) && err.code !== "ENOTEMPTY" && err.code !== "EEXIST") throw err;
+    });
+  }
+}
+
+export async function unmount(ctx: Ctx, dir: string) {
+  const m = await loadMount(ctx, dir);
+  await removeManagedFiles(dir, m.hashes);
   await unlink(join(dir, MANIFEST));
   await unlink(registration(ctx, dir));
   return summary(dir, m);

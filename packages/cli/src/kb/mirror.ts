@@ -1,4 +1,4 @@
-import { unlink, writeFile } from "node:fs/promises";
+import { mkdir, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AwikiError,
@@ -6,6 +6,7 @@ import {
   type KbChange,
   type KbUpsert,
   NAME_PATTERN,
+  splitKbMarkdown,
   UNTRUSTED_NOTICE,
   wrapUntrusted,
 } from "@awiki/core";
@@ -17,9 +18,9 @@ import {
   type Manifest,
   type MountedPage,
   register,
+  removeManagedFiles,
   summary,
   unsafe,
-  verifyFile,
 } from "./state.js";
 
 export async function scan(client: ApiClient, scope: string, since?: string) {
@@ -97,6 +98,36 @@ export function document(item: KbUpsert, markdown: string) {
   ].join("\n");
 }
 
+/** Ordered mirror files for one fetched rendition. The first is the root index's link target. */
+export function renderPageFiles(
+  item: KbUpsert,
+  name: string,
+  markdown: string,
+): Map<string, string> {
+  const sections = splitKbMarkdown(markdown);
+  if (!sections) return new Map([[`${name}.md`, document(item, markdown)]]);
+  const width = Math.max(2, String(sections.length).length);
+  const parts = sections.map((section, i) => {
+    const slug =
+      section.title
+        .normalize("NFKD")
+        .replace(/\p{M}/gu, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .slice(0, 60)
+        .replace(/^-+|-+$/g, "") || "section";
+    const file = `${String(i + 1).padStart(width, "0")}-${slug}.md`;
+    return { ...section, file };
+  });
+  const links = parts.map(({ title, file }) => {
+    const label = title.replace(/[\\[\]<>]/g, (char) => `\\${char}`);
+    return `- [${label}](${file})`;
+  });
+  const files = new Map([[`${name}/INDEX.md`, document(item, links.join("\n"))]]);
+  for (const part of parts) files.set(`${name}/${part.file}`, document(item, part.markdown));
+  return files;
+}
+
 const cell = (text: string) =>
   text
     .replace(/[\r\n]+/g, " ")
@@ -139,6 +170,7 @@ export async function mount(
   const m: Manifest = { scope, server, checkpoint, pages: {}, hashes: {} };
   const taken = new Set<string>();
   const created = new Map<string, string>();
+  const directories = new Set<string>();
   const save = async (name: string, text: string) => {
     try {
       await writeFile(join(dir, name), text, { mode: 0o600, flag: "wx" });
@@ -154,10 +186,15 @@ export async function mount(
   try {
     for (const item of changes) {
       if (item.type !== "upsert") throw unsafe("Unexpected removal in an initial scan.");
-      const file = `${pageName(item, taken)}.md`;
+      const name = pageName(item, taken);
       const markdown = await fetchMarkdown(client, item);
-      await save(file, document(item, markdown));
-      m.pages[item.page] = { ...item, files: [file] };
+      const files = renderPageFiles(item, name, markdown);
+      if (files.has(`${name}/INDEX.md`)) {
+        await mkdir(join(dir, name), { mode: 0o700 });
+        directories.add(name);
+      }
+      for (const [file, text] of files) await save(file, text);
+      m.pages[item.page] = { ...item, files: [...files.keys()] };
     }
     await save("INDEX.md", index(m.pages));
     await save("README.md", README);
@@ -166,9 +203,12 @@ export async function mount(
     await register(ctx, dir, m, text);
     return summary(dir, m);
   } catch (err) {
-    for (const [file, hash] of created) {
-      if (await verifyFile(dir, file, hash).catch(() => false)) await unlink(join(dir, file));
+    // Keep any file the user changed while mounting; unwind the other writes.
+    for (const [name, hash] of created) {
+      await removeManagedFiles(dir, { [name]: hash }).catch(() => {});
     }
+    // A write may have failed just after mkdir, before the first file was recorded.
+    for (const name of directories) await rmdir(join(dir, name)).catch(() => {});
     throw err;
   }
 }
