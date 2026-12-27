@@ -13,7 +13,15 @@ import { scopeIds, termHits } from "./query.js";
 import type { Vectors } from "./vectors.js";
 
 export type ReasonType =
-  "links_to" | "linked_from" | "shared_link" | "content" | "terms" | "folder" | "owner" | "space";
+  | "links_to"
+  | "linked_from"
+  | "shared_link"
+  | "content"
+  | "terms"
+  | "folder"
+  | "co_read"
+  | "owner"
+  | "space";
 
 export interface Related {
   pageId: string;
@@ -21,7 +29,13 @@ export interface Related {
   reasons: { type: ReasonType; detail: string }[];
 }
 
-const WEIGHT = { links_to: 0.5, linked_from: 0.5, shared_link: 0.4, folder: 0.25 } as const;
+const WEIGHT = {
+  links_to: 0.5,
+  linked_from: 0.5,
+  shared_link: 0.4,
+  folder: 0.25,
+  co_read: 0.25,
+} as const;
 /** Sharing all of a page's telling words. */
 const TERMS_WEIGHT = 0.7;
 /** Similar as a whole, by their vectors, when there are any (D41). */
@@ -129,6 +143,35 @@ async function sharedWords(ctx: Ctx, actor: Actor, page: PagesTable): Promise<Sh
   });
 }
 
+/** D54. Return only qualifying page ids. Neither score nor detail depends on the count. */
+async function coReadPages(ctx: Ctx, actor: Actor, pageId: string) {
+  const today = Math.floor(ctx.now() / 86_400_000);
+  const first = today - 30;
+  const readable = scopeIds(ctx, actor, {});
+  const windowSpan = 6; // Both endpoints count toward the seven days.
+  const minReaders = 6;
+  return ctx.q
+    .selectFrom("page_readers as source")
+    .innerJoin("page_readers as candidate", (join) =>
+      join
+        .onRef("candidate.user_id", "=", "source.user_id")
+        .on("candidate.day", ">=", sql<number>`${sql.ref("source.day")} - ${sql.lit(windowSpan)}`)
+        .on("candidate.day", "<=", sql<number>`${sql.ref("source.day")} + ${sql.lit(windowSpan)}`),
+    )
+    .where("source.page_id", "=", pageId)
+    .where("source.page_id", "in", readable)
+    .where("candidate.page_id", "!=", pageId)
+    .where("source.day", ">=", first)
+    .where("source.day", "<", today)
+    .where("candidate.day", ">=", first)
+    .where("candidate.day", "<", today)
+    .where("candidate.page_id", "in", readable)
+    .groupBy("candidate.page_id")
+    .having((eb) => eb(eb.fn.count("source.user_id").distinct(), ">=", minReaders))
+    .select("candidate.page_id")
+    .execute();
+}
+
 export async function relatedPages(
   ctx: Ctx,
   actor: Actor,
@@ -176,6 +219,7 @@ export async function relatedPages(
     .where("theirs.page_id", "in", ids)
     .execute();
   const words = await sharedWords(ctx, actor, page);
+  const coReads = await coReadPages(ctx, actor, page.id);
   for (const r of to) add(r.id, "links_to", r.title, WEIGHT.links_to);
   for (const r of from) add(r.id, "linked_from", r.title, WEIGHT.linked_from);
   for (const r of links) add(r.page_id, "shared_link", r.url, WEIGHT.shared_link);
@@ -185,6 +229,7 @@ export async function relatedPages(
     if (visible.get(r.folder_id)) add(r.page_id, "folder", r.name, WEIGHT.folder);
   }
   for (const w of words) add(w.pageId, "terms", w.words.join(", "), TERMS_WEIGHT * w.share);
+  for (const r of coReads) add(r.page_id, "co_read", "read together within 7 days", WEIGHT.co_read);
   if (o.vectors) {
     const all = await scopeIds(ctx, actor, {}).execute();
     // Two texts on any subject are more alike than a question and its answer.

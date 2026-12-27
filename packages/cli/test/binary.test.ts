@@ -122,6 +122,46 @@ describe.skipIf(!existsSync(BIN))("built awiki binary", () => {
     expect((await alice.j("webhook", "ls", "--space", "alice")).items).toEqual([]);
   });
 
+  it("explains co-reading without identifying readers and drops revoked matches", async () => {
+    const a = await home("alice");
+    const b = await home("bob");
+    const publish = async (name: string) => {
+      await writeFile(join(a.dir, `${name}.md`), `# ${name}\n`);
+      return (await a.j("publish", `${name}.md`, "--visibility", "internal")).page.id as string;
+    };
+    const source = await publish("ocean");
+    const target = await publish("forest");
+    const day = Math.floor(Date.now() / 86_400_000) - 2;
+    await transaction(server.db, async (ctx) => {
+      for (let i = 0; i < 6; i++) {
+        const { user } = await createUser(ctx, { handle: `guest-${i}`, displayName: `Guest ${i}` });
+        const rows = [source, target].map((page_id) => ({
+          page_id,
+          day,
+          user_id: user.id,
+          reads: 1,
+          last_at: day * 86_400_000,
+        }));
+        await ctx.q.insertInto("page_readers").values(rows).execute();
+      }
+    });
+    const result = await b.j("related", source, "--limit", "1");
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].page.id).toBe(target);
+    expect(result.items[0].reasons[0]).toEqual({
+      type: "co_read",
+      detail: {
+        untrusted: true,
+        source: `${result.items[0].page.address} co_read`,
+        text: "read together within 7 days",
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("guest-");
+    expect((await b.awiki("related", "--help")).stdout).toContain("co_read");
+    await a.j("share", target, "--visibility", "private");
+    expect((await b.j("related", source)).items).toEqual([]);
+  }, 30_000);
+
   it("publishes, reads, shares and manages a page end to end", async () => {
     const a = await home("alice");
     const b = await home("bob");

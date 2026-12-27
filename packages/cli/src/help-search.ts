@@ -39,6 +39,7 @@ with a score from 0 to 1 and the reasons:
   shared_link            Both link to the same issue, PR or other URL
   terms                  They share uncommon words (listed)
   folder                 They are in the same folder
+  co_read                At least six people read both pages within seven days
   owner, space           Same owner or space (never the only reason)
 
 Use it before writing about a subject, to find what is there already, or after

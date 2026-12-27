@@ -18,7 +18,7 @@ awiki list --space team --json
 
 `search` looks in titles and page text and returns `title` and `body` groups. A page has to contain every word, so start with one or two telling words and add more when too much matches. Each `body` hit names the `heading` of the section it was found in: read that section next instead of the whole page. `list -q` matches titles and addresses only.
 
-`awiki related pg_7f3k2m9qx0ab --json` lists pages about the same thing as one you have, with the reasons (links between them, a shared issue, uncommon words in common, a shared folder).
+`awiki related pg_7f3k2m9qx0ab --json` lists pages about the same thing as one you have, with the reasons (links between them, a shared issue, uncommon words in common, a shared folder, or co-reading). The `co_read` reason means at least six distinct people each read both pages no more than six UTC days apart. Only the last 30 completed UTC days count. The result gives no reader names or exact counts.
 
 Before you write a report, search for an earlier one on the same subject: publishing a new version of it is often better than a second page.
 

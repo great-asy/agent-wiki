@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { makeUser } from "../store/fixtures.js";
 import { ENGINES } from "../store/harness.js";
 import { ORIGIN, useApp } from "./app.js";
 
@@ -32,6 +33,97 @@ for (const engine of ENGINES) {
       };
     }
     const types = (i?: Item) => i?.reasons.map((r) => r.type);
+
+    const dayMs = 86_400_000;
+    const coRead = { type: "co_read", detail: "read together within 7 days" };
+
+    async function record(page: string, daysAgo: number, users: string[]) {
+      const day = Math.floor(t.clock.now() / dayMs) - daysAgo;
+      const rows = users.map((user_id) => ({
+        page_id: page,
+        day,
+        user_id,
+        reads: 1,
+        last_at: day * dayMs,
+      }));
+      await t.db().kysely.insertInto("page_readers").values(rows).execute();
+    }
+
+    async function readers(n: number) {
+      const ids: string[] = [];
+      for (let i = 0; i < n; i++) ids.push((await makeUser(t.db(), t.clock)).user.id);
+      return ids;
+    }
+
+    it("counts distinct people in either order and gives everyone the same fixed reason", async () => {
+      const owner = await person();
+      const other = await person();
+      const a = await owner.publish("Cedar", "alpha");
+      const b = await other.publish("Oak", "delta");
+      const five = await readers(5);
+      await record(a, 10, five);
+      await record(a, 9, five);
+      await record(b, 4, five);
+      await record(b, 15, five);
+      await record(a, 10, [owner.user.id]);
+      await record(b, 3, [owner.user.id]); // Seven days apart is an eight-day window.
+      expect(await owner.related(a)).toEqual([]);
+      expect(await other.related(b)).toEqual([]);
+
+      await record(b, 16, [owner.user.id]);
+      const first = await owner.related(a);
+      expect(first).toMatchObject([{ page: { id: b }, reasons: [coRead] }]);
+      expect((await other.related(a))[0]?.reasons).toEqual([coRead]);
+      expect(await other.related(b)).toMatchObject([{ page: { id: a }, reasons: [coRead] }]);
+      const more = await readers(2);
+      await record(a, 3, more);
+      await record(b, 3, more);
+      expect(await owner.related(a)).toEqual(first);
+    });
+
+    it("uses only the last 30 finished UTC days even when cleanup is behind", async () => {
+      const owner = await person();
+      const a = await owner.publish("Lime", "epsilon");
+      const b = await owner.publish("Elm", "zeta");
+      const six = await readers(6);
+      await record(a, 31, six);
+      await record(b, 30, six);
+      await record(a, 1, six);
+      await record(b, 0, six);
+      expect(await owner.related(a)).toEqual([]);
+      expect(await owner.related(b)).toEqual([]);
+      await record(a, 30, six);
+      expect((await owner.related(a))[0]?.reasons).toContainEqual(coRead);
+      t.clock.advance(dayMs);
+      expect((await owner.related(a))[0]?.reasons).toContainEqual(coRead);
+      t.clock.advance(29 * dayMs);
+      expect(await owner.related(a)).toEqual([]);
+    });
+
+    it("drops inaccessible co-reads before ranking and limiting, including after a revoke", async () => {
+      const owner = await person();
+      const viewer = await person();
+      const a = await owner.publish("Pear", "theta");
+      const b = await owner.publish("Pine", "iota");
+      const c = await owner.publish("Private", `see /p/${a}`, { visibility: "private" });
+      const six = await readers(6);
+      await record(a, 8, six);
+      await record(b, 2, six);
+      const before = await viewer.related(a, 1);
+      expect(before).toMatchObject([
+        { page: { id: b }, reasons: [coRead, { type: "owner" }, { type: "space" }] },
+      ]);
+      await record(c, 8, six);
+      expect(await viewer.related(a, 1)).toEqual(before);
+      const grant = `/pages/${c}/grants/${viewer.handle}`;
+      expect((await owner.send("PUT", grant, { scope: "read" })).status).toBe(200);
+      const top = await viewer.related(a, 1);
+      expect(top[0]?.page.id).toBe(c);
+      expect(top[0]?.reasons).toContainEqual(coRead);
+      expect((await owner.send("DELETE", grant)).status).toBe(204);
+      expect(await viewer.related(a)).toEqual(before);
+      expect((await viewer.send("GET", `/pages/${c}/related`)).status).toBe(404);
+    });
 
     it("follows links between pages, both ways, and shared outside links", async () => {
       const a = await person();
