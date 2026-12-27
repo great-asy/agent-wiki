@@ -69,13 +69,18 @@ export const field = {
   },
 };
 
-/** `?limit=` (1–200, default 50) and `?cursor=` (opaque, from `encodeCursor`). */
-export function pageQuery<T>(c: Context): { limit: number; cursor: T | undefined } {
+/** The shared page size (1–200, default 50). */
+export function pageLimit(c: Context): number {
   const rawLimit = c.req.query("limit");
   const limit = rawLimit === undefined ? 50 : Number(rawLimit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
     throw invalid("limit", "`limit` must be an integer from 1 to 200.");
   }
+  return limit;
+}
+
+export function pageQuery<T>(c: Context): { limit: number; cursor: T | undefined } {
+  const limit = pageLimit(c);
   const raw = c.req.query("cursor");
   if (raw === undefined || raw === "") return { limit, cursor: undefined };
   try {
