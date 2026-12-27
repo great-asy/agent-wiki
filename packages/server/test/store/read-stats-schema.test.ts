@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
 import { TABLES } from "../../src/db/schema.js";
-import type { Db } from "../../src/index.js";
+import { type Db, READ_STATS_KEEP_DAYS, readStatsCutoff } from "../../src/index.js";
 import { personalSpace } from "../jobs/cleanup-fixtures.js";
 import { makePage, makeUser } from "./fixtures.js";
 import { ENGINES, useDb } from "./harness.js";
@@ -24,8 +24,6 @@ import { ENGINES, useDb } from "./harness.js";
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const MIN_MS = 60_000;
-/** Per-user rows are kept for their day and the 30 days after it (§18.4). */
-const READER_RETENTION_DAYS = 30;
 /** Two reads co-occur when their UTC days are at most 6 apart (§13.4). */
 const CO_READ_WINDOW_DAYS = 7;
 /**
@@ -91,9 +89,9 @@ async function fold(db: Db, day: number) {
 const throughDay = (today: number, lastFolded: number | null) =>
   lastFolded === null ? null : Math.min(today - 1, lastFolded);
 
-/** Cleanup keeps what the 30-day window ending at `through` still needs (§18.4). */
+/** Cleanup keeps what the 30-day window ending at `through` still needs (§18.4, jobs/cleanup-reads.ts). */
 const cleanupCutoff = (today: number, through: number | null) =>
-  Math.min(today - READER_RETENTION_DAYS, (through ?? today - 1) - 29);
+  readStatsCutoff(today * DAY_MS, through);
 
 type Window = { readers: number | null; reads: number | null };
 type Answer = { last_7_days: Window; last_30_days: Window };
@@ -241,7 +239,7 @@ for (const engine of ENGINES) {
       ]);
     });
 
-    it("drops per-user rows after 30 days, and waits for a late fold", async () => {
+    it("drops per-user rows after 30 days plus the fold's lag, and waits for a late fold", async () => {
       const { db, owner, pages, today } = await setup(1);
       const [a] = pages as [string];
       for (const d of [33, 32, 31, 30, 29, 1, 0]) await readOn(db, a, owner, today - d);
@@ -257,9 +255,11 @@ for (const engine of ENGINES) {
         .execute();
       expect(kept.map((r) => today - r.day)).toEqual([32, 31, 30, 29, 1, 0]);
 
-      // On time: a row goes once its day is more than 30 days before today.
-      const cutoff = cleanupCutoff(today, throughDay(today, today - 1));
-      expect(cutoff).toBe(today - READER_RETENTION_DAYS);
+      // On time, yesterday folded or not: a row goes once its day is before today − 31.
+      expect(READ_STATS_KEEP_DAYS).toBe(31);
+      expect(cleanupCutoff(today, throughDay(today, today - 1))).toBe(today - 31);
+      const cutoff = cleanupCutoff(today, throughDay(today, today - 2));
+      expect(cutoff).toBe(today - 31);
       await db.kysely.deleteFrom("page_readers").where("day", "<", cutoff).execute();
       const left = await db.kysely
         .selectFrom("page_readers")
@@ -267,9 +267,9 @@ for (const engine of ENGINES) {
         .where("page_id", "=", a)
         .orderBy("day")
         .execute();
-      expect(left.map((r) => today - r.day)).toEqual([30, 29, 1, 0]);
-      // `last_30_days` is the 30 finished days ending yesterday: all still there.
-      expect(left.filter((r) => r.day >= today - 30 && r.day <= today - 1)).toHaveLength(3);
+      expect(left.map((r) => today - r.day)).toEqual([31, 30, 29, 1, 0]);
+      // `last_30_days` before yesterday is folded is today − 31 … today − 2: all still there.
+      expect(left.filter((r) => r.day >= today - 31 && r.day <= today - 2)).toHaveLength(3);
     });
 
     it("moves `through` to yesterday only once the fold has written it, never to today", () => {

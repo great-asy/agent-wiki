@@ -3,18 +3,23 @@
 -- `page_readers` is the only place that ties a person to a page they read: one
 -- row per page, UTC day and signed-in reader, and nothing else. A person counts
 -- at most once per page per UTC day (D54): the primary key is the whole rule,
--- so the row stores no time of day and no per-row count. Rows are kept 30 days
--- after their day (§18.4), then deleted. Co-reading for related pages (§13.4)
--- is worked out from these rows: the same user on two pages, on finished days
--- at most 6 apart.
+-- so the row stores no time of day and no per-row count. Co-reading for
+-- related pages (§13.4) is worked out from these rows: the same user on two
+-- pages, on finished days at most 6 apart.
 --
 -- `page_reads` holds one row per page and UTC day, folded from `page_readers`
--- hourly and kept as long as the page. It names nobody. `readers` is that
+-- hourly. It names nobody. `readers` is that
 -- day's number of people, which is also that day's reads, since each person
 -- counts once a day; a second column would always be equal, so there is none.
 -- A window's reads (reader-days) are the sum of its days' `readers`; its
 -- distinct readers come from `page_readers`. A day appears only once someone
 -- read the page, so `readers` is at least 1.
+--
+-- Both tables keep only what a window can show: the 30 days ending at
+-- `through`, plus the fold's lag (`through` is the day before yesterday until
+-- yesterday has been folded). The hourly cleanup deletes rows of both once
+-- `day` < today − 31, and never a day the window ending at `through` still
+-- covers (§18.4, D54).
 --
 -- `day` is the UTC day number: floor(ms since the epoch / 86 400 000), so
 -- 2026-12-26 is 20813. Windows are plain integer ranges on both engines.
@@ -31,7 +36,7 @@ CREATE TABLE page_readers (
 -- index alone (the 7-day self-join needs user, day and page). Also serves the
 -- user foreign key.
 CREATE INDEX page_readers_user ON page_readers (user_id, day, page_id);
--- Retention: rows past their 30 days, oldest first.
+-- Retention: rows before the cutoff day (§18.4).
 CREATE INDEX page_readers_day ON page_readers (day);
 
 CREATE TABLE page_reads (
@@ -40,3 +45,5 @@ CREATE TABLE page_reads (
   readers  INTEGER NOT NULL CHECK (readers >= 1),
   PRIMARY KEY (page_id, day)
 );
+-- Retention, as for `page_readers`: the primary key starts with the page.
+CREATE INDEX page_reads_day ON page_reads (day);

@@ -271,7 +271,8 @@ export interface KbCheckpointsTable {
 }
 
 /**
- * Who read a page on a UTC day (0023, D54): kept 30 days, never returned by
+ * Who read a page on a UTC day (0023, D54): deleted once `day` is before
+ * today − 31 (the 30-day window plus the fold's lag, §18.4), never returned by
  * the API. `day` is the UTC day number, `floor(ms / 86_400_000)`. One row per
  * page, day and person: a person counts at most once per page per UTC day.
  */
@@ -283,7 +284,8 @@ export interface PageReadersTable {
 
 /**
  * Daily read counts per page (0023, D54), folded from `page_readers`. Names
- * nobody. `readers` is also the day's reads (one per person per day).
+ * nobody. `readers` is also the day's reads (one per person per day). Deleted
+ * on the same day as `page_readers` rows (§18.4).
  */
 export interface PageReadsTable {
   page_id: string;

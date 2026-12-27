@@ -10,6 +10,7 @@
  * | Jobs | `done` 7 days, `failed` 30 days after their last update |
  * | App file uploads | 7 days after they were sent (the row; the blob stays) |
  * | KB checkpoints | past their seven-day expiry (D50) |
+ * | Read records and daily read counts | day before today − 31: the 30-day window plus the fold's lag (D54, cleanup-reads.ts) |
  * | Soft-deleted pages | 30 days after `deleted_at` (rows only; blobs stay, see purge-pages.ts) |
  *
  * Versions, renditions and blobs of live pages are kept forever.
@@ -33,6 +34,7 @@ import type { Database } from "../db/schema.js";
 import { PURGE_AFTER_MS } from "../http/pages.js";
 import type { Ctx } from "../store/context.js";
 import { type Clock, transaction } from "../store/tx.js";
+import { deleteOldPageReaders, deleteOldPageReads, readStatsCutoff } from "./cleanup-reads.js";
 import { purgePageBatch } from "./purge-pages.js";
 import type { JobHandler } from "./worker.js";
 
@@ -67,6 +69,8 @@ export type CleanupKind =
   | "sessions"
   | "jobs"
   | "blob_uploads"
+  | "page_readers"
+  | "page_reads"
   | "pages";
 
 export interface CleanupOptions {
@@ -97,6 +101,9 @@ export interface CleanupResult {
   sessions: number;
   jobs: number;
   blob_uploads: number;
+  /** Per-person read records and daily read counts past their days (D54). */
+  page_readers: number;
+  page_reads: number;
   pages: number;
   /** Versions and comments deleted with the purged pages. */
   versions: number;
@@ -159,6 +166,8 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
     sessions: 0,
     jobs: 0,
     blob_uploads: 0,
+    page_readers: 0,
+    page_reads: 0,
     pages: 0,
     versions: 0,
     comments: 0,
@@ -324,6 +333,11 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
     );
   });
 
+  // Read stats: rows on days no window ending at `through` can still show (D54).
+  const readCutoff = readStatsCutoff(now);
+  await rows("page_readers", (tx) => deleteOldPageReaders(tx, readCutoff, limit));
+  await rows("page_reads", (tx) => deleteOldPageReads(tx, readCutoff, limit));
+
   // Pages last. A page that fails alone is skipped for the rest of the run.
   const skip = new Set<string>();
   const errors = new Set<string>();
@@ -363,7 +377,8 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
     o.log?.(
       `cleanup: deleted ${result.pages} pages (${result.versions} versions, ${result.comments} comments), ` +
         `${result.kb_checkpoints} KB checkpoints, ${result.idempotency_keys} idempotency keys, ${result.handoffs} handoffs, ` +
-        `${result.events} events, ${result.sessions} sessions, ${result.jobs} jobs, ${result.blob_uploads} uploads`,
+        `${result.events} events, ${result.sessions} sessions, ${result.jobs} jobs, ${result.blob_uploads} uploads, ` +
+        `${result.page_readers} read records, ${result.page_reads} daily read counts`,
     );
   }
   return result;
