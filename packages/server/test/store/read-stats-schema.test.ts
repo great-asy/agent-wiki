@@ -13,7 +13,8 @@ import { ENGINES, useDb } from "./harness.js";
  * REFERENCE QUERIES FOR #192. Nothing in `src/` records or counts reads yet:
  * `countRead`, `fold`, `throughDay`, `answer`, `coReaders` and `cleanupCutoff`
  * below are written in this test file. They pin what the schema must support
- * and what D54 means in numbers (the repeat rule across midnight, windows
+ * and what D54 means in numbers (one read per person per page per UTC day,
+ * reads as reader-days and readers deduplicated across the window, windows
  * shown whole, the same answer for every caller, rounding, `through`, the
  * fold's grace period and upsert, the co-reading join). #192 (counts) and
  * #193 (co-reading) implement them in the server and should move these tests
@@ -21,9 +22,8 @@ import { ENGINES, useDb } from "./harness.js";
  */
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const MIN_MS = 60_000;
-/** A read counts 30 minutes or more after the person's last counted read (D54). */
-const REPEAT_MS = 30 * MIN_MS;
 /** Per-user rows are kept for their day and the 30 days after it (§18.4). */
 const READER_RETENTION_DAYS = 30;
 /** Two reads co-occur when their UTC days are at most 6 apart (§13.4). */
@@ -38,37 +38,25 @@ const STEP = 5;
 
 const dayOf = (ms: number) => Math.floor(ms / DAY_MS);
 
-/** Reference write path: count a read by `userId` at `at`, or not (D54 repeats). */
+/**
+ * Reference write path: record that `userId` read the page at `at` (D54).
+ * At most one row per person, page and UTC day; a repeat on the same day
+ * changes nothing. Returns whether this read added a reader-day.
+ */
 async function countRead(db: Db, pageId: string, userId: string, at: number) {
-  const day = dayOf(at);
-  // The repeat rule wins over the day boundary: look at yesterday's row too.
-  const last = await db.kysely
-    .selectFrom("page_readers")
-    .select((eb) => eb.fn.max("last_at").as("last_at"))
-    .where("page_id", "=", pageId)
-    .where("user_id", "=", userId)
-    .where("day", "in", [day - 1, day])
-    .executeTakeFirst();
-  if (last?.last_at != null && at - Number(last.last_at) < REPEAT_MS) return false;
-  await db.kysely
+  const r = await db.kysely
     .insertInto("page_readers")
-    .values({ page_id: pageId, day, user_id: userId, reads: 1, last_at: at })
-    .onConflict((oc) =>
-      oc.columns(["page_id", "day", "user_id"]).doUpdateSet({
-        reads: sql<number>`page_readers.reads + 1`,
-        last_at: at,
-      }),
-    )
-    .execute();
-  return true;
+    .values({ page_id: pageId, day: dayOf(at), user_id: userId })
+    .onConflict((oc) => oc.columns(["page_id", "day", "user_id"]).doNothing())
+    .executeTakeFirst();
+  return Number(r.numInsertedOrUpdatedRows ?? 0) > 0;
 }
 
-/** A row as if `userId` read `reads` times on `day`, the last at noon. */
-async function readOn(db: Db, pageId: string, userId: string, day: number, reads = 1) {
-  const last_at = day * DAY_MS + 12 * 3_600_000;
+/** A row as if `userId` read the page on `day`. */
+async function readOn(db: Db, pageId: string, userId: string, day: number) {
   await db.kysely
     .insertInto("page_readers")
-    .values({ page_id: pageId, day, user_id: userId, reads, last_at })
+    .values({ page_id: pageId, day, user_id: userId })
     .execute();
 }
 
@@ -79,27 +67,22 @@ const foldable = (now: number, day: number) => now >= (day + 1) * DAY_MS + FOLD_
 /**
  * Reference hourly fold: one `page_reads` row per page for a finished day,
  * recomputed from `page_readers` and upserted, so folding a day again picks
- * up reads written after the first fold (D54, §18.6).
+ * up reads written after the first fold (D54, §18.6). The day's `readers` is
+ * also its reads: one per person per day.
  */
 async function fold(db: Db, day: number) {
   const rows = await db.kysely
     .selectFrom("page_readers")
-    .select((eb) => [
-      "page_id",
-      eb.fn.countAll<number | string>().as("readers"),
-      eb.fn.sum<number | string>("reads").as("reads"),
-    ])
+    .select((eb) => ["page_id", eb.fn.countAll<number | string>().as("readers")])
     .where("day", "=", day)
     .groupBy("page_id")
     .execute();
   for (const r of rows)
     await db.kysely
       .insertInto("page_reads")
-      .values({ page_id: r.page_id, day, readers: Number(r.readers), reads: Number(r.reads) })
+      .values({ page_id: r.page_id, day, readers: Number(r.readers) })
       .onConflict((oc) =>
-        oc
-          .columns(["page_id", "day"])
-          .doUpdateSet({ readers: Number(r.readers), reads: Number(r.reads) }),
+        oc.columns(["page_id", "day"]).doUpdateSet({ readers: Number(r.readers) }),
       )
       .execute();
 }
@@ -113,25 +96,39 @@ const cleanupCutoff = (today: number, through: number | null) =>
   Math.min(today - READER_RETENTION_DAYS, (through ?? today - 1) - 29);
 
 type Window = { readers: number | null; reads: number | null };
-type Answer = { last_7_days: Window; last_30_days: Window; all_time: { reads: number | null } };
+type Answer = { last_7_days: Window; last_30_days: Window };
 
 const step = (n: number) => Math.floor(n / STEP) * STEP;
 
-/** No caller parameter: the answer never depends on who asks (D54). */
-async function window(db: Db, pageId: string, from: number, to: number) {
-  const row = await db.kysely
+/**
+ * The exact numbers under a window, before the threshold and rounding (D54):
+ * `readers` are distinct people across the window (from `page_readers`), and
+ * `reads` are reader-days, the sum of each day's `readers` (from `page_reads`).
+ * A person who read on 3 of the days is 1 reader and 3 reads.
+ */
+async function exact(db: Db, pageId: string, from: number, to: number) {
+  const people = await db.kysely
     .selectFrom("page_readers")
-    .select((eb) => [
-      sql<number | string>`count(distinct user_id)`.as("readers"),
-      eb.fn.sum<number | string>("reads").as("reads"),
-    ])
+    .select(sql<number | string>`count(distinct user_id)`.as("readers"))
     .where("page_id", "=", pageId)
     .where("day", ">=", from)
     .where("day", "<=", to)
     .executeTakeFirstOrThrow();
-  const shown = Number(row.readers) >= MIN_READERS;
-  return shown
-    ? { readers: step(Number(row.readers)), reads: step(Number(row.reads)) }
+  const days = await db.kysely
+    .selectFrom("page_reads")
+    .select((eb) => eb.fn.sum<number | string>("readers").as("reads"))
+    .where("page_id", "=", pageId)
+    .where("day", ">=", from)
+    .where("day", "<=", to)
+    .executeTakeFirstOrThrow();
+  return { readers: Number(people.readers), reads: Number(days.reads ?? 0) };
+}
+
+/** No caller parameter: the answer never depends on who asks (D54). */
+async function window(db: Db, pageId: string, from: number, to: number): Promise<Window> {
+  const n = await exact(db, pageId, from, to);
+  return n.readers >= MIN_READERS
+    ? { readers: step(n.readers), reads: step(n.reads) }
     : { readers: null, reads: null };
 }
 
@@ -141,19 +138,10 @@ async function window(db: Db, pageId: string, from: number, to: number) {
  * `_caller` is taken (as the route has it) and deliberately unused.
  */
 async function answer(db: Db, pageId: string, _caller: string, through: number): Promise<Answer> {
-  const last_7_days = await window(db, pageId, through - 6, through);
-  const last_30_days = await window(db, pageId, through - 29, through);
-  let all: number | null = null;
-  if (last_30_days.reads !== null) {
-    const row = await db.kysely
-      .selectFrom("page_reads")
-      .select((eb) => eb.fn.sum<number | string>("reads").as("reads"))
-      .where("page_id", "=", pageId)
-      .where("day", "<=", through)
-      .executeTakeFirstOrThrow();
-    all = step(Number(row.reads ?? 0));
-  }
-  return { last_7_days, last_30_days, all_time: { reads: all } };
+  return {
+    last_7_days: await window(db, pageId, through - 6, through),
+    last_30_days: await window(db, pageId, through - 29, through),
+  };
 }
 
 /**
@@ -197,10 +185,10 @@ for (const engine of ENGINES) {
       return { db, owner: owner.id, pages: ids, users, today: dayOf(t.clock.now()) };
     }
 
-    it("keeps one row per page, day and reader, with nothing but the last counted read", async () => {
+    it("keeps one row per page, day and reader, with no time and no count", async () => {
       const { db, owner, pages, today } = await setup(1);
       const [a] = pages as [string];
-      expect(TABLES.page_readers).toEqual(["page_id", "day", "user_id", "reads", "last_at"]);
+      expect(TABLES.page_readers).toEqual(["page_id", "day", "user_id"]);
       await readOn(db, a, owner, today);
       await expect(readOn(db, a, owner, today)).rejects.toThrow();
       await readOn(db, a, owner, today + 1);
@@ -213,35 +201,43 @@ for (const engine of ENGINES) {
       expect(rows.map((r) => r.day)).toEqual([today, today + 1]);
     });
 
-    it("counts a read 30 minutes after the last counted one, and the rule wins over midnight", async () => {
-      const { db, owner, pages, today } = await setup(1);
+    it("adds nothing for a repeat on the same UTC day, and a reader-day for a visit on another day", async () => {
+      // D54: reads are reader-days (a repeat on a different UTC day counts again),
+      // readers are distinct people across the window.
+      const { db, owner, pages, users, today } = await setup(1, 6);
       const [a] = pages as [string];
       const d = today - 3;
-      const at = (day: number, h: number, m: number) => day * DAY_MS + h * 3_600_000 + m * MIN_MS;
-      expect(await countRead(db, a, owner, at(d, 10, 0))).toBe(true);
-      expect(await countRead(db, a, owner, at(d, 10, 20))).toBe(false);
-      expect(await countRead(db, a, owner, at(d, 10, 31))).toBe(true); // 31 min after 10:00
-      expect(await countRead(db, a, owner, at(d, 23, 50))).toBe(true);
-      // 00:05 is 15 minutes after 23:50: the same read, and no row for the new day.
-      expect(await countRead(db, a, owner, at(d + 1, 0, 5))).toBe(false);
-      let rows = await db.kysely
-        .selectFrom("page_readers")
-        .select(["day", "reads", "last_at"])
+      const at = (day: number, h: number, m: number) => day * DAY_MS + h * HOUR_MS + m * MIN_MS;
+      for (const u of users) expect(await countRead(db, a, u, at(d, 9, 0))).toBe(true);
+      const [u0, u1, u2, u3] = users as [string, string, string, string];
+      // The same day again, minutes or hours later, up to the last millisecond: nothing.
+      expect(await countRead(db, a, u0, at(d, 9, 5))).toBe(false);
+      expect(await countRead(db, a, u0, at(d, 18, 0))).toBe(false);
+      expect(await countRead(db, a, u0, (d + 1) * DAY_MS - 1)).toBe(false);
+      await fold(db, d);
+      expect(await exact(db, a, d - 29, d)).toEqual({ readers: 6, reads: 6 });
+
+      // Midnight starts a new day: a read at 00:00 next day is a new reader-day.
+      expect(await countRead(db, a, u0, (d + 1) * DAY_MS)).toBe(true);
+      await fold(db, d + 1);
+      expect(await exact(db, a, d - 29, d + 1)).toEqual({ readers: 6, reads: 7 });
+
+      // Three more people come back on the day after: reads +3, readers still 6.
+      for (const u of [u1, u2, u3]) expect(await countRead(db, a, u, at(d + 2, 15, 0))).toBe(true);
+      expect(await countRead(db, a, u1, at(d + 2, 15, 1))).toBe(false);
+      await fold(db, d + 2);
+      expect(await exact(db, a, d - 29, d + 2)).toEqual({ readers: 6, reads: 10 });
+      expect((await answer(db, a, owner, d + 2)).last_30_days).toEqual({ readers: 5, reads: 10 });
+      const rows = await db.kysely
+        .selectFrom("page_reads")
+        .select(["day", "readers"])
         .where("page_id", "=", a)
         .orderBy("day")
         .execute();
-      expect(rows.map((r) => [r.day, r.reads, Number(r.last_at)])).toEqual([[d, 3, at(d, 23, 50)]]);
-      // 00:21 is 31 minutes after 23:50: a new read, on its own day.
-      expect(await countRead(db, a, owner, at(d + 1, 0, 21))).toBe(true);
-      rows = await db.kysely
-        .selectFrom("page_readers")
-        .select(["day", "reads", "last_at"])
-        .where("page_id", "=", a)
-        .orderBy("day")
-        .execute();
-      expect(rows.map((r) => [r.day, r.reads])).toEqual([
-        [d, 3],
+      expect(rows.map((r) => [r.day, r.readers])).toEqual([
+        [d, 6],
         [d + 1, 1],
+        [d + 2, 3],
       ]);
     });
 
@@ -285,18 +281,17 @@ for (const engine of ENGINES) {
     });
 
     it("hides a whole window, reads too, when fewer than 6 people read the page", async () => {
-      // A page shared with two people: the other one read it 6 times.
+      // A page shared with two people: the other one read it on 3 days.
       const { db, owner, pages, users, today } = await setup(1, 1);
       const [a] = pages as [string];
       const [other] = users as [string];
       const through = today - 1;
-      for (const d of [1, 2, 3]) await readOn(db, a, other, today - d, 2);
+      for (const d of [1, 2, 3]) await readOn(db, a, other, today - d);
       for (const d of [1, 2, 3]) await fold(db, today - d);
       const got = await answer(db, a, owner, through);
       expect(got).toEqual({
         last_7_days: { readers: null, reads: null },
         last_30_days: { readers: null, reads: null },
-        all_time: { reads: null },
       });
       // Readers null means reads null, in every window.
       for (const w of [got.last_7_days, got.last_30_days]) expect(w.reads).toBeNull();
@@ -306,7 +301,10 @@ for (const engine of ENGINES) {
       const { db, owner, pages, users, today } = await setup(1, 6);
       const [a] = pages as [string];
       for (const u of users.slice(0, 5)) await readOn(db, a, u, today - 2);
-      await fold(db, today - 2);
+      // Reader-days don't make up for people: one of the 5 on 4 more days is still 5 readers.
+      for (const d of [3, 4, 5, 6]) await readOn(db, a, users[0] as string, today - d);
+      for (const d of [2, 3, 4, 5, 6]) await fold(db, today - d);
+      expect(await exact(db, a, today - 30, today - 1)).toEqual({ readers: 5, reads: 9 });
       expect((await answer(db, a, owner, today - 1)).last_30_days).toEqual({
         readers: null,
         reads: null,
@@ -316,7 +314,7 @@ for (const engine of ENGINES) {
       // 6 readers show as 5 (rounded down), and any one of them has 5 others behind it.
       expect((await answer(db, a, owner, today - 1)).last_30_days).toEqual({
         readers: 5,
-        reads: 5,
+        reads: 10,
       });
     });
 
@@ -339,64 +337,66 @@ for (const engine of ENGINES) {
 
     it("gives the same answer whatever the hidden window holds, so subtracting finds nothing", async () => {
       // Two pages, the same six people 20 days ago; this week one of them read
-      // page P1 once and page P2 three times. last_7_days is hidden (1 reader).
+      // page P1 on one day and page P2 on three days. last_7_days is hidden (1 reader).
       const { db, owner, pages, users, today } = await setup(2, 6);
       const [p1, p2] = pages as [string, string];
       const through = today - 1;
       for (const p of [p1, p2]) for (const u of users) await readOn(db, p, u, today - 20);
-      await readOn(db, p1, users[0] as string, today - 2, 1);
-      await readOn(db, p2, users[0] as string, today - 2, 3);
-      await fold(db, today - 20);
-      await fold(db, today - 2);
+      await readOn(db, p1, users[0] as string, today - 2);
+      for (const d of [2, 3, 4]) await readOn(db, p2, users[0] as string, today - d);
+      for (const d of [20, 2, 3, 4]) await fold(db, today - d);
       const a1 = await answer(db, p1, owner, through);
       const a2 = await answer(db, p2, owner, through);
       expect(a1.last_7_days).toEqual({ readers: null, reads: null });
       expect(a1).toEqual(a2);
-      // all_time − last_30_days and last_30_days − last_7_days are steps of 5, or nothing.
+      // 7 and 9 reader-days both show as 5: last_30_days − last_7_days is nothing.
       expect(a1.last_30_days).toEqual({ readers: 5, reads: 5 });
-      expect(a1.all_time).toEqual({ reads: 5 });
     });
 
-    it("gives the same answers day after day whether 1 or 3 reads happened, so no day's count shows", async () => {
+    it("gives the same answers day after day whether 1 or 3 people read, so no day's count shows", async () => {
       const { db, owner, pages, users, today } = await setup(2, 10);
       const [p1, p2] = pages as [string, string];
       const d = today - 1; // the day in question, now finished
       for (const p of [p1, p2]) for (const u of users) await readOn(db, p, u, d - 3);
-      await readOn(db, p1, users[0] as string, d, 1);
-      for (const u of users.slice(0, 3)) await readOn(db, p2, u, d, 1);
+      await readOn(db, p1, users[0] as string, d);
+      for (const u of users.slice(0, 3)) await readOn(db, p2, u, d);
       for (const day of [d - 3, d]) await fold(db, day);
       // The day before and the day itself: two answers each, compared pairwise.
       const before = [await answer(db, p1, owner, d - 1), await answer(db, p2, owner, d - 1)];
       const after = [await answer(db, p1, owner, d), await answer(db, p2, owner, d)];
       expect(before[0]).toEqual(before[1]);
       expect(after[0]).toEqual(after[1]);
-      expect(after[0]?.all_time.reads).toBe(10);
-      expect((after[0]?.all_time.reads as number) - (before[0]?.all_time.reads as number)).toBe(0);
+      expect(after[0]?.last_30_days).toEqual({ readers: 10, reads: 10 });
+      expect(after[0]?.last_30_days).toEqual(before[0]?.last_30_days);
     });
 
-    it("still lets a caller who injects reads see whether anyone else read (D54, What remains)", async () => {
-      // Pins the known weakness, so a stronger rule (D54 options) has to change
-      // this test on purpose. Six people read P1 and P2 alike; the attacker,
-      // one of them, reads both until the total sits one below a step (9).
+    it("still lets a caller who reads on purpose calibrate, one reader-day a day (D54, What remains)", async () => {
+      // Pins the weakness that remains, so a stronger rule (noise, D54) has to
+      // change this test on purpose. Six people read P1 and P2 alike; the
+      // attacker, one of them, wants the 30-day reads one below a step (9).
       const { db, owner, pages, users, today } = await setup(2, 7);
       const [p1, p2] = pages as [string, string];
       const [attacker, ...rest] = users as [string, ...string[]];
       const others = rest.slice(0, 5);
       const d = today - 1;
+      for (const p of [p1, p2])
+        for (const u of [...others, attacker]) await readOn(db, p, u, d - 5);
+      // Rereading the same day doesn't help: it takes 3 more days, not 3 reloads.
       for (const p of [p1, p2]) {
-        for (const u of others) await readOn(db, p, u, d - 5);
-        await readOn(db, p, attacker, d - 5, 4);
+        expect(await countRead(db, p, attacker, (d - 5) * DAY_MS + 23 * HOUR_MS)).toBe(false);
+        for (const k of [4, 3, 2])
+          expect(await countRead(db, p, attacker, (d - k) * DAY_MS)).toBe(true);
       }
-      await fold(db, d - 5);
+      for (const k of [5, 4, 3, 2]) await fold(db, d - k);
       const before = [await answer(db, p1, owner, d - 1), await answer(db, p2, owner, d - 1)];
       expect(before[0]).toEqual(before[1]);
-      expect(before[0]?.all_time).toEqual({ reads: 5 }); // 9 underneath
-      // Day d: on P2 one other person reads once; on P1 nobody does.
+      expect(before[0]?.last_30_days).toEqual({ readers: 5, reads: 5 }); // 9 underneath
+      // Day d: on P2 one other person reads; on P1 nobody does.
       await readOn(db, p2, rest[5] as string, d);
       await fold(db, d);
       const after = [await answer(db, p1, owner, d), await answer(db, p2, owner, d)];
-      expect(after[0]?.all_time).toEqual({ reads: 5 });
-      expect(after[1]?.all_time).toEqual({ reads: 10 }); // the attacker learns "someone read on d"
+      expect(after[0]?.last_30_days).toEqual({ readers: 5, reads: 5 });
+      expect(after[1]?.last_30_days).toEqual({ readers: 5, reads: 10 }); // "someone read on d"
     });
 
     it("counts co-readers on finished days only, within 7 days, the caller like anyone", async () => {
@@ -422,6 +422,10 @@ for (const engine of ENGINES) {
       await readOn(db, b, u3, d + 7); // 8th day: outside
       await readOn(db, b, caller, d); // the caller counts like anyone
       await readOn(db, b, u4, d + 1);
+      expect(await coReaders(db, a, b, caller, today)).toBe(4);
+
+      // One person on several days of B is still one co-reader.
+      for (const k of [2, 3, 4]) await readOn(db, b, u4, d + k);
       expect(await coReaders(db, a, b, caller, today)).toBe(4);
 
       await readOn(db, b, u5, d + 3);
@@ -453,16 +457,20 @@ for (const engine of ENGINES) {
       for (const u of users.slice(0, 6)) await readOn(db, a, u, d);
       await fold(db, d);
       // A read written for day d after d was folded: a slow clock, or a request over midnight.
-      await readOn(db, a, users[6] as string, d, 4);
+      await readOn(db, a, users[6] as string, d);
       await fold(db, d); // the next hourly run refolds it: an upsert, not insert-if-absent
       const row = await db.kysely
         .selectFrom("page_reads")
-        .select(["readers", "reads"])
+        .select("readers")
         .where("page_id", "=", a)
         .where("day", "=", d)
         .executeTakeFirstOrThrow();
-      expect([row.readers, row.reads]).toEqual([7, 10]);
-      expect((await answer(db, a, owner, today - 1)).all_time).toEqual({ reads: 10 });
+      expect(row.readers).toBe(7);
+      expect(await exact(db, a, today - 30, today - 1)).toEqual({ readers: 7, reads: 7 });
+      expect((await answer(db, a, owner, today - 1)).last_30_days).toEqual({
+        readers: 5,
+        reads: 5,
+      });
     });
 
     it.runIf(engine.name === "sqlite")(
@@ -481,20 +489,15 @@ for (const engine of ENGINES) {
       },
     );
 
-    it("keeps daily counts that name nobody", async () => {
+    it("keeps daily counts that name nobody, one number a day", async () => {
       const { db, pages, today } = await setup(1);
       const [a] = pages as [string];
-      expect(TABLES.page_reads).toEqual(["page_id", "day", "readers", "reads"]);
+      // One read per person per day, so a day's reads equal its readers: one column.
+      expect(TABLES.page_reads).toEqual(["page_id", "day", "readers"]);
       const day = today - 1;
-      await db.kysely
-        .insertInto("page_reads")
-        .values({ page_id: a, day, readers: 2, reads: 3 })
-        .execute();
+      await db.kysely.insertInto("page_reads").values({ page_id: a, day, readers: 2 }).execute();
       await expect(
-        db.kysely
-          .insertInto("page_reads")
-          .values({ page_id: a, day, readers: 1, reads: 1 })
-          .execute(),
+        db.kysely.insertInto("page_reads").values({ page_id: a, day, readers: 1 }).execute(),
       ).rejects.toThrow();
     });
   });

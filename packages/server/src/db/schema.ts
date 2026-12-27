@@ -272,23 +272,23 @@ export interface KbCheckpointsTable {
 
 /**
  * Who read a page on a UTC day (0023, D54): kept 30 days, never returned by
- * the API. `day` is the UTC day number, `floor(ms / 86_400_000)`. `last_at`
- * is the last counted read, on `day`, kept only for the 30-minute repeat rule.
+ * the API. `day` is the UTC day number, `floor(ms / 86_400_000)`. One row per
+ * page, day and person: a person counts at most once per page per UTC day.
  */
 export interface PageReadersTable {
   page_id: string;
   day: number;
   user_id: string;
-  reads: number;
-  last_at: number;
 }
 
-/** Daily read counts per page (0023, D54), folded from `page_readers`. Names nobody. */
+/**
+ * Daily read counts per page (0023, D54), folded from `page_readers`. Names
+ * nobody. `readers` is also the day's reads (one per person per day).
+ */
 export interface PageReadsTable {
   page_id: string;
   day: number;
   readers: number;
-  reads: number;
 }
 
 /** PDFs and covers made from a version (0018, D47). */
@@ -751,8 +751,8 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "created_at",
     "expires_at",
   ],
-  page_readers: ["page_id", "day", "user_id", "reads", "last_at"],
-  page_reads: ["page_id", "day", "readers", "reads"],
+  page_readers: ["page_id", "day", "user_id"],
+  page_reads: ["page_id", "day", "readers"],
   version_exports: ["version_id", "kind", "sha256", "size", "mime", "created_at"],
   webhooks: [
     "id",

@@ -347,7 +347,7 @@ describe("read stats contract (D54)", () => {
   const json = op.responses["200"].content["application/json"];
   const [shown, hidden] = schemas.ReadWindow.oneOf;
   type Counts = Record<string, number | null>;
-  type Answer = Record<"last_7_days" | "last_30_days" | "all_time", Counts>;
+  type Answer = Record<"last_7_days" | "last_30_days", Counts>;
   const examples = Object.values(json.examples).map((e) => (e as { value: Answer }).value);
 
   /** Every object schema reachable from PageReads, with $refs followed. */
@@ -371,7 +371,7 @@ describe("read stats contract (D54)", () => {
     expect(json.schema).toEqual(ref("PageReads"));
     // No field of the stats can carry a person.
     const shapes = [...objectsIn(ref("PageReads"))];
-    expect(shapes.length).toBe(4); // PageReads, shown and hidden window, all_time
+    expect(shapes.length).toBe(3); // PageReads, shown and hidden window
     for (const s of shapes) {
       expect(s.additionalProperties).toBe(false);
       for (const k of Object.keys(s.properties as object))
@@ -416,8 +416,38 @@ describe("read stats contract (D54)", () => {
     expect(json.examples.quiet.value).toMatchObject({
       last_7_days: { readers: null, reads: null },
       last_30_days: { readers: null, reads: null },
-      all_time: { reads: null },
     });
+  });
+
+  it("counts one read per person per UTC day: reads are reader-days, readers are distinct", () => {
+    const d = flat(op.description);
+    expect(d).toContain("at most once per page per UTC day");
+    expect(d).toContain("coming back on a different UTC day adds one more");
+    expect(d).toContain("1 reader and 3 reads");
+    expect(flat(shown.properties.reads.description)).toContain("Reader-days in the window");
+    expect(flat(shown.properties.reads.description)).toContain(
+      "a repeat visit on a different day adds one",
+    );
+    expect(flat(shown.properties.readers.description)).toContain("Each person counts once");
+    // The 30-minute rule and its stored time are gone (D54, decided).
+    for (const t of [d, flat(shown.properties.reads.description)])
+      expect(t).not.toMatch(/30 minutes|last counted read|across midnight/);
+    // Underneath, reads >= readers; rounding down keeps that order in the examples.
+    for (const ex of examples)
+      for (const w of [ex.last_7_days, ex.last_30_days])
+        if (w.reads !== null) expect(w.reads).toBeGreaterThanOrEqual(w.readers as number);
+  });
+
+  it("has no all-time count: nothing that only goes up (D54, decided)", () => {
+    expect(Object.keys(schemas.PageReads.properties)).toEqual([
+      "page",
+      "through",
+      "last_7_days",
+      "last_30_days",
+    ]);
+    expect(flat(op.description)).toContain("There is no all-time count");
+    for (const ex of Object.values(json.examples) as { value: Record<string, unknown> }[])
+      expect(ex.value).not.toHaveProperty("all_time");
   });
 
   it("rounds every shown number down to a multiple of 5, and doesn't overclaim", () => {
@@ -427,15 +457,8 @@ describe("read stats contract (D54)", () => {
     expect(flat(op.description)).toContain('"What remains"');
     expect(flat(schemas.ReadCount.description)).not.toMatch(/never differ|no exact/);
     expect(flat(op.description)).not.toMatch(/gives the exact number|no exact count/);
-    expect(flat(schemas.PageReads.properties.all_time.description)).toContain(
-      "may come from fewer than 6 people",
-    );
-    expect(schemas.PageReads.properties.all_time.properties.reads.oneOf).toEqual([
-      ref("ReadCount"),
-      { type: "null" },
-    ]);
     const shownNumbers = examples.flatMap((ex) =>
-      [ex.last_7_days, ex.last_30_days, ex.all_time].flatMap((w) => Object.values(w)),
+      [ex.last_7_days, ex.last_30_days].flatMap((w) => Object.values(w)),
     );
     expect(shownNumbers.some((n) => n !== null)).toBe(true);
     // So any difference of two shown numbers (two windows, or two days) is a whole step.
@@ -444,32 +467,18 @@ describe("read stats contract (D54)", () => {
 
   it("hides the smaller windows first, so no shown window minus another gives a hidden one", () => {
     const p = schemas.PageReads.properties;
-    expect(schemas.PageReads.required).toEqual([
-      "page",
-      "through",
-      "last_7_days",
-      "last_30_days",
-      "all_time",
-    ]);
+    expect(schemas.PageReads.required).toEqual(["page", "through", "last_7_days", "last_30_days"]);
     expect(p.last_7_days.description).toContain("7 UTC days");
     expect(p.last_30_days.description).toContain("30 UTC days");
-    expect(flat(p.all_time.description)).toContain("`null` whenever `last_30_days` is hidden");
-    // People are told apart for 30 days only (per-user rows' retention, §18.4).
-    expect(Object.keys(p.all_time.properties)).toEqual(["reads"]);
-    // Windows nest (7 ⊂ 30 ⊂ all), and the shown ones are always the larger ones.
+    // Windows nest (7 ⊂ 30), and the shown ones are always the larger ones.
     for (const ex of examples) {
-      if (ex.last_30_days.readers === null) {
-        expect(ex.last_7_days.readers).toBeNull();
-        expect(ex.all_time.reads).toBeNull();
-      }
+      if (ex.last_30_days.readers === null) expect(ex.last_7_days.readers).toBeNull();
       if (ex.last_7_days.reads !== null && ex.last_30_days.reads !== null) {
         expect(ex.last_30_days.reads).toBeGreaterThanOrEqual(ex.last_7_days.reads);
         expect(ex.last_30_days.readers as number).toBeGreaterThanOrEqual(
           ex.last_7_days.readers as number,
         );
       }
-      if (ex.all_time.reads !== null)
-        expect(ex.all_time.reads).toBeGreaterThanOrEqual(ex.last_30_days.reads as number);
     }
   });
 

@@ -2861,17 +2861,22 @@ paths:
         A read is a successful open (`200`, or `304` when a cached copy is revalidated) of a
         page by a signed-in person: the reader shell (`GET /p/:id`) or a full rendition
         (`GET /pages/:id/rendition` without `format=data|checks` and without
-        `X-Awiki-Purpose: sync`). The same person reading the same page again within 30
-        minutes of their last counted read is the same read, also across midnight. Anonymous
-        traffic, metadata, search, raw content, exports, prefetches and knowledge-base sync are
-        not reads (§18.6).
+        `X-Awiki-Purpose: sync`). A person counts at most once per page per UTC day: opening
+        it again the same day adds nothing, and coming back on a different UTC day adds one
+        more. Anonymous traffic, metadata, search, raw content, exports, prefetches and
+        knowledge-base sync are not reads (§18.6).
+
+        Each window has `readers`, the different people who read the page in it, each counted
+        once however many days they came back, and `reads`, its reader-days: one for each
+        person on each UTC day they read it. Someone who read on 3 days of the window is 1
+        reader and 3 reads. There is no all-time count.
 
         Counts cover finished UTC days only, up to and including `through`, the last day the
         hourly fold has written; it is never today. Every caller gets the same answer, whether
         or not they read the page. A window is shown only when at least 6 different people
-        read the page in it, everyone counted; otherwise all its fields are `null`. `all_time`
-        is shown only when `last_30_days` is. Every shown number counts everyone, the caller
-        included, rounded down to a multiple of 5. These are coarse counts, not a privacy
+        read the page in it, everyone counted; otherwise all its fields are `null`. Every shown
+        number counts everyone, the caller included, rounded down to a multiple of 5. These
+        are coarse counts, not a privacy
         guarantee: a caller who reads the page on purpose to move the numbers, or several
         callers together, can still learn whether someone read it on a given day (D54, "What
         remains"). Nothing here, or anywhere in the API, names a reader, gives a time, or lists
@@ -2896,17 +2901,15 @@ paths:
                   value:
                     page: pg_7f3k2m9qx0ab
                     through: "2026-12-26"
-                    last_7_days: { readers: 10, reads: 30 }
+                    last_7_days: { readers: 10, reads: 25 }
                     last_30_days: { readers: 15, reads: 60 }
-                    all_time: { reads: 140 }
                 recent:
-                  summary: 6 to 9 readers this month, fewer than 6 this week
+                  summary: 6 to 9 readers this month, some on several days; fewer than 6 this week
                   value:
                     page: pg_cccccccccccc
                     through: "2026-12-26"
                     last_7_days: { readers: null, reads: null }
                     last_30_days: { readers: 5, reads: 10 }
-                    all_time: { reads: 15 }
                 quiet:
                   summary: A page shared with two people
                   value:
@@ -2914,7 +2917,6 @@ paths:
                     through: "2026-12-26"
                     last_7_days: { readers: null, reads: null }
                     last_30_days: { readers: null, reads: null }
-                    all_time: { reads: null }
         "400": { $ref: "#/components/responses/InvalidArgument" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -5046,10 +5048,15 @@ components:
           required: [readers, reads]
           properties:
             readers:
-              description: Different people who read the page in the window, the caller included.
+              description: |
+                Different people who read the page in the window, the caller included. Each
+                person counts once, however many days of the window they read it on.
               $ref: "#/components/schemas/ReadCount"
             reads:
-              description: Reads in the window; one person's reads within 30 minutes are one.
+              description: |
+                Reader-days in the window: one for each person on each UTC day they read the
+                page. Repeat visits on the same day add nothing; a repeat visit on a different
+                day adds one. Never less than `readers` underneath (both are rounded down).
               $ref: "#/components/schemas/ReadCount"
         - type: object
           title: hidden
@@ -5061,7 +5068,7 @@ components:
     PageReads:
       type: object
       additionalProperties: false
-      required: [page, through, last_7_days, last_30_days, all_time]
+      required: [page, through, last_7_days, last_30_days]
       properties:
         page: { $ref: "#/components/schemas/PageId" }
         through:
@@ -5077,20 +5084,6 @@ components:
         last_30_days:
           description: The 30 UTC days ending with `through`.
           $ref: "#/components/schemas/ReadWindow"
-        all_time:
-          type: object
-          additionalProperties: false
-          required: [reads]
-          description: |
-            Every day up to `through` since reads were first counted, rounded down to a
-            multiple of 5. `null` whenever `last_30_days` is hidden. No `readers`: people are
-            told apart for 30 days only. Its difference from `last_30_days.reads` roughly shows
-            the reads older than 30 days, which may come from fewer than 6 people (D54).
-          properties:
-            reads:
-              oneOf:
-                - $ref: "#/components/schemas/ReadCount"
-                - { type: "null" }
     Page:
       type: object
       required:

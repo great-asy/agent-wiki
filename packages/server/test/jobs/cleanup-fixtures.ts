@@ -274,15 +274,15 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
       await q
         .insertInto("page_readers")
         .values([
-          { page_id: page.id, day, user_id: otherId, reads: 2, last_at: now },
-          { page_id: linker.page.id, day, user_id: otherId, reads: 1, last_at: now },
+          { page_id: page.id, day, user_id: otherId },
+          { page_id: linker.page.id, day, user_id: otherId },
         ])
         .execute();
       await q
         .insertInto("page_reads")
         .values([
-          { page_id: page.id, day, readers: 1, reads: 2 },
-          { page_id: linker.page.id, day, readers: 1, reads: 1 },
+          { page_id: page.id, day, readers: 1 },
+          { page_id: linker.page.id, day, readers: 1 },
         ])
         .execute();
     },
