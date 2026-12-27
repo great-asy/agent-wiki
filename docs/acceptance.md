@@ -75,15 +75,15 @@ node scripts/webhook-smoke.mjs
 pnpm exec playwright test --workers=1
 ```
 
-On [cfbea63](https://github.com/great-asy/agent-wiki/actions/runs/52052561570), the build and both linters passed. With PostgreSQL 17 enabled, 2,066 tests passed and six were skipped. Four skips are PostgreSQL-only cases under the SQLite test matrix. The two optional TLS cases also passed in a separate run of `pnpm exec vitest run packages/server/test/db-tls.test.ts` with `AWIKI_TEST_PG_TLS_URL` and `AWIKI_TEST_PG_CA` set for a disposable PostgreSQL server. All 30 Chromium tests passed.
+On [5b90414](https://github.com/great-asy/agent-wiki/actions/runs/52053550419), the build, both linters and all three CI jobs passed. With PostgreSQL 17 enabled, including the optional TLS tests, 2,068 tests passed. The four skips are PostgreSQL-only cases in the SQLite test matrix. To include the TLS cases, set `AWIKI_TEST_PG_TLS_URL` and `AWIKI_TEST_PG_CA` for a disposable PostgreSQL server with its own CA. The local Chromium run on [cfbea63](https://github.com/great-asy/agent-wiki/actions/runs/52052561570) passed all 30 tests.
 
 ## Incremental knowledge-base sync
 
-The [KB smoke script](../scripts/kb-smoke.mjs) starts a disposable SQLite server, creates two users and publishes 1,000 readable pages and one private page. It runs the built CLI with an isolated home and counts HTTP rendition requests. The run on cfbea63 took **203 ms** for `awiki kb sync <dir> --json` after one edit, including process startup. The limit is 5,000 ms. Only the edited rendition was requested. Revoking the second user's access removed the file, its index entry and its manifest record without downloading a rendition. The other 999 records remained. Unmount preserved the unrelated file.
+The [KB smoke script](../scripts/kb-smoke.mjs) starts a disposable SQLite server, creates two users and publishes 1,000 readable pages and one private page. It runs the built CLI with an isolated home and counts HTTP rendition requests. The run on 5b90414 took **183 ms** for `awiki kb sync <dir> --json` after one edit, including process startup. The limit is 5,000 ms. Only the edited rendition was requested. Revoking the second user's access removed the file, its index entry and its manifest record without downloading a rendition. The other 999 records remained. Unmount preserved the unrelated file.
 
 | Scenario | Reproduction and observed behavior |
 | --- | --- |
-| Large pages | `packages/cli/test/kb-sections.test.ts` reassembles UTF-8 sections byte for byte. A manual run also grew a file into a section directory, renamed it without a fetch, revoked and restored access, then shrank it back. A personal file in the directory survived. |
+| Large pages | `packages/cli/test/kb-sections.test.ts` reassembles UTF-8 sections byte for byte. One run reassembled all 533,055 bytes of the source. Another grew a file into a section directory, renamed it without a fetch, revoked and restored access, then shrank it back. A personal file in the directory survived. |
 | Interruption and polling | `packages/cli/test/kb-sync-{binary,recovery}.test.ts` covers a partially applied write, expired checkpoint, denied rendition and a failed download alongside a removal. A live `kb sync --watch --json` poll observed the edit after 30 seconds and exited on SIGTERM. |
 | [Optional captions](deploy/image-captions.md) | `packages/server/test/http/captions.test.ts` and `packages/cli/test/kb-captions.test.ts` use a local HTTP provider. A delayed caption reached an existing mount at the same page version. Changing visibility from public to internal removed the caption while retaining the still-readable text. |
 
@@ -125,3 +125,28 @@ The [outage smoke script](../scripts/webhook-smoke.mjs) registers a space receiv
 The [OIDC guide](deploy/oidc.md) describes the provider configuration and explicit account migration. `e2e/oidc.spec.ts` starts the built `awiki login --no-browser --json` command and a local identity provider. Chromium follows the redirect, narrows the scopes and approves the CLI. Browser logout leaves the authorized CLI token usable. Unverified mail and a verified address from an unlisted domain create no session. `packages/server/test/http/oidc.test.ts` covers rejected signatures and claims, replay, role changes and duplicate accounts on both databases.
 
 `awiki server verify --json` checked a local SQLite database with three versions and three blobs. All three hashes matched and the database quick check passed. The integrity and damage cases live in `packages/server/test/start/verify.test.ts` and `verify-server.test.ts`.
+
+## Related pages and read statistics
+
+The [co-reading branch](https://github.com/great-asy/agent-wiki/pull/214) was tested against [the proposed read schema](https://github.com/great-asy/agent-wiki/pull/215) using seeded read rows. To reproduce on that branch, build first, set `AWIKI_TEST_PG_URL` and run the following from the repository root.
+
+```sh
+pnpm exec vitest run packages/server/test/http/related.test.ts packages/cli/test/binary.test.ts packages/cli/test/search-commands.test.ts
+```
+
+All 23 cases passed on [1561f95](https://github.com/great-asy/agent-wiki/commit/1561f95ded3b69ebab0f8a6e9d19aa05fd3ff5ad). The HTTP tests exercise SQLite and PostgreSQL. The CLI test runs the built binary against a listening SQLite server.
+
+| Check | Observed result |
+| --- | --- |
+| Threshold and deduplication | Repeated visits by five readers gave no match. The sixth distinct reader qualified the pair. Two more readers left the result unchanged. |
+| Time boundaries | Both reading orders worked. A six-day gap qualified and a seven-day gap did not. Only the last 30 complete UTC days contributed, even with older rows still present. |
+| Access and ranking | With a limit of one, a private page could outrank the visible match only while a grant was active. Revocation restored the original response. An unreadable source returned 404. |
+| CLI output | `awiki related <page> --limit 1 --json` returned the fixed `co_read` reason as untrusted text. It showed no reader identities or counts and dropped the page when access changed. |
+
+### Pending end-to-end checks
+
+[Read collection and aggregation](https://github.com/great-asy/agent-wiki/issues/192) still need verification. Repeat these checks on both databases with normal page opens and a controlled clock before marking v0.5 complete.
+
+1. Have five signed-in users open both pages in the reader and with `awiki read <page> --json`. Repeat within a UTC day. Include a denied request, an anonymous visit and a KB sync. After the day closes and the hourly job runs, verify that both counts stay hidden and there is no co-reading match.
+2. Add a sixth reader on a qualifying day. Advance through the next hourly aggregation after the day closes. Compare the reader and CLI counts, check one contribution per reader per page per UTC day, and verify the related reason without identifying anyone.
+3. Restart a worker, repeat the aggregation on two instances and verify unchanged totals. Revoke access and check both counts and recommendations. Advance beyond retention and verify removal of per-user rows, then purge a page and verify removal of its remaining records.
