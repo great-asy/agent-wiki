@@ -170,6 +170,7 @@ describe("untrusted text in agent-facing output (§16.4)", () => {
           ["search", "ignore", "previous"],
           ["search", "v2"],
           ["resolve", theirs],
+          ["fork", `${theirs}@1`],
           ["link", theirs],
           ["related", page],
           ["list", "--link", evilUrl],

@@ -29,6 +29,7 @@ import {
 import type { Context, Hono } from "hono";
 import { contentOrigin } from "../config.js";
 import type { PagesTable, VersionsTable } from "../db/schema.js";
+import { forkSourceJson } from "../fork.js";
 import { type AppPageAssets, appPageHtml, setAppPageHeaders } from "../http/app-page.js";
 import type { AppDeps, AppEnv } from "../http/env.js";
 import { escapeHtml, htmlPage } from "../http/html.js";
@@ -266,6 +267,8 @@ async function shellPage(
     actor.kind === "user" ? getUser(ctx, actor.userId) : Promise.resolve(undefined),
   ]);
   const links = await getPageLinks(ctx, page.id);
+  // Only while the viewer can read the source (D55); null otherwise, as for any page.
+  const forkedFrom = await forkSourceJson(ctx, actor, page.id);
   const requests = canShare ? await countPendingRequests(ctx, page.id) : 0;
   const pass = mintPass(deps, ctx, actor, page, version);
   const input = {
@@ -275,6 +278,7 @@ async function shellPage(
       address: space ? `awiki://${space.name}/${page.slug}` : null,
       visibility: page.visibility,
       links,
+      forked_from: forkedFrom,
     },
     version: {
       id: version.id,

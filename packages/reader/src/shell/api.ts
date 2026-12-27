@@ -25,13 +25,18 @@ export interface PageSharing {
   link_edit: boolean;
 }
 
-export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api/v1${path}`, {
       method,
       credentials: "same-origin",
-      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      headers: body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
       body: body === undefined ? null : JSON.stringify(body),
     });
   } catch {
@@ -236,6 +241,20 @@ export function requestPdf(
   o: { version: string; paper?: "a4" | "letter"; landscape?: boolean },
 ): Promise<Pdf> {
   return call("POST", `/pages/${enc(pageId)}/pdf`, o);
+}
+
+/** What `POST /pages/:id/forks` answers that the shell uses (D55). */
+export interface Fork {
+  page: { id: string; address: string; url: string };
+  version: { number: number };
+}
+
+/**
+ * Forks one version into a new private page in the viewer's personal space.
+ * `key` is the same for every try of one click, so a retry never forks twice.
+ */
+export function forkPage(pageId: string, version: string, key: string): Promise<Fork> {
+  return call("POST", `/pages/${enc(pageId)}/forks`, { version }, { "Idempotency-Key": key });
 }
 
 /** A folder (D31). Names are user-written: render as text. */

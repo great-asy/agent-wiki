@@ -226,6 +226,35 @@ export interface PublishOutcome {
   missingAssets: string[];
 }
 
+/**
+ * A new page's slug (§7.2, D13): an explicit one must be free and takes over an
+ * alias; otherwise one is made from the title. `retry` is the command the
+ * `slug_taken` conflict suggests, with `--slug <another-slug>` added.
+ */
+export async function chooseSlug(
+  ctx: Ctx,
+  space: SpacesTable,
+  wanted: string | undefined,
+  title: string,
+  retry: string,
+): Promise<string> {
+  if (wanted === undefined) return uniqueSlug(ctx, space.id, title);
+  const s = await slugState(ctx, space.id, wanted);
+  if (s.state === "taken") {
+    throw new AwikiError("conflict", `awiki://${space.name}/${wanted} is taken.`, {
+      hint: "Choose another slug, or publish a new version of that page.",
+      next: [`${retry} --slug <another-slug>`],
+      details: {
+        reason: "slug_taken",
+        page: { id: s.page.id, address: `awiki://${space.name}/${wanted}` },
+      },
+    });
+  }
+  // An explicit slug takes over an alias (D13).
+  if (s.state === "aliased") await dropAlias(ctx, space.id, wanted);
+  return wanted;
+}
+
 /** `POST /pages` (§7.3 create branch). Run in a transaction, after `storeBody`. */
 export async function createPage(
   ctx: Ctx,
@@ -256,25 +285,7 @@ export async function createPage(
     baseName(input.provenance.source) ??
     "Untitled";
 
-  let slug: string;
-  if (input.slug !== undefined) {
-    const s = await slugState(ctx, input.space.id, input.slug);
-    if (s.state === "taken") {
-      throw new AwikiError("conflict", `awiki://${input.space.name}/${input.slug} is taken.`, {
-        hint: "Choose another slug, or publish a new version of that page.",
-        next: [`awiki publish <file> --slug <another-slug>`],
-        details: {
-          reason: "slug_taken",
-          page: { id: s.page.id, address: `awiki://${input.space.name}/${input.slug}` },
-        },
-      });
-    }
-    // An explicit slug takes over an alias (D13).
-    if (s.state === "aliased") await dropAlias(ctx, input.space.id, input.slug);
-    slug = input.slug;
-  } else {
-    slug = await uniqueSlug(ctx, input.space.id, title);
-  }
+  const slug = await chooseSlug(ctx, input.space, input.slug, title, "awiki publish <file>");
 
   const visibility = input.visibility ?? input.space.default_visibility;
   if ((visibility === "password") !== (input.password !== undefined)) {

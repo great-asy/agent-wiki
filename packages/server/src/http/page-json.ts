@@ -2,6 +2,7 @@
 import { type Actor, API_PREFIX, canEdit, canManage, canRead, type PageAccess } from "@awiki/core";
 import type { ServerConfig } from "../config.js";
 import type { PagesTable, VersionsTable } from "../db/schema.js";
+import { forkSourceJson } from "../fork.js";
 import type { Ctx } from "../store/context.js";
 import { coverVersion } from "../store/exports.js";
 import { getPageLinks } from "../store/page-links.js";
@@ -62,6 +63,7 @@ export async function pageJson(
     links: await getPageLinks(ctx, page.id),
     cover: cover ? `${API_PREFIX}/pages/${page.id}/cover?version=${cover.number}` : null,
     live: page.live_version_id ? { id: page.live_version_id, number: page.live_number } : null,
+    forked_from: await forkSourceJson(ctx, actor, page.id),
     created_at: page.created_at,
     updated_at: page.updated_at,
     deleted_at: page.deleted_at,
