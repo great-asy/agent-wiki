@@ -69,3 +69,5 @@ POST /p/:page_id/request-access -> awiki access request <page>
 POST /api/v1/access-requests/:access_request_id/approve -> awiki access decide <ar_> --approve
 POST /api/v1/access-requests/:access_request_id/reject -> awiki access decide <ar_> --reject
 POST /api/v1/notifications/read -> awiki notifications read
+POST /api/v1/webhooks -> awiki webhook create <url> --types <list>
+DELETE /api/v1/webhooks/:webhook_id -> awiki webhook rm <wh_>

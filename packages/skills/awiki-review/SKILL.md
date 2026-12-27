@@ -70,3 +70,15 @@ When the user is happy, run `awiki review stop draft.html --json` and publish. N
 ## When publishing conflicts
 
 Exit code 6 means someone published since your copy. `awiki pull report.html --json` merges their version into your file; check it, then publish again. The details are in [references/conflicts.md](references/conflicts.md).
+
+## Send events to an administrative webhook
+
+```sh
+awiki webhook create https://hooks.example.org/events --types page.published,comment.created --space design --json
+awiki webhook ls --space design --json
+awiki webhook rm wh_7f3k2m9qx0ab --json
+```
+
+Use a public HTTPS receiver. Select exact event types and save the signing secret from the creation response in the receiver's secret store. Lists show the origin only. Recreate the registration to rotate its secret. If the creation response is lost, list the registrations and remove the orphan before retrying.
+
+A space admin can register events in that space. Deployment admins can omit `--space` to register deployment-wide events. On `forbidden` or `not_found`, check the space, your role and the token's read and write scopes. Deployment authority also needs an unrestricted token with admin scope. Existing registrations start with events committed after creation.

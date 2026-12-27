@@ -53,6 +53,19 @@ describe("ApiClient", () => {
     expect(result.body).toEqual({ items: [], next_cursor: null, checkpoint: "new" });
   });
 
+  it("never retries webhook creation if the one-time registration response is lost", async () => {
+    let calls = 0;
+    const api = client(async (_url, init) => {
+      calls++;
+      expect(new Headers(init.headers).has("idempotency-key")).toBe(false);
+      throw new TypeError("closed");
+    });
+    await expect(
+      api.createWebhook({ url: "https://hooks.example.org/events", types: ["page.created"] }),
+    ).rejects.toMatchObject({ code: "unavailable" });
+    expect(calls).toBe(1);
+  });
+
   it("retries 503, 429 and network errors with the same idempotency key", async () => {
     const keys: (string | null)[] = [];
     const sleeps: number[] = [];

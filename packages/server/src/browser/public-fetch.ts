@@ -34,6 +34,7 @@ for (const [net, bits] of [
   ["2001::", 23], // protocol assignments, Teredo
   ["2001:db8::", 32],
   ["2002::", 16], // 6to4
+  ["3fff::", 20], // documentation
 ] as const)
   blocked.addSubnet(net, bits, "ipv6");
 

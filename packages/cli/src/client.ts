@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import {
   API_PREFIX,
   AwikiError,
+  type CreatedWebhook,
+  type CreateWebhook,
   ERROR_STATUS,
   type ErrorBody,
   type ErrorCode,
   type KbChanges,
   type KbChangesQuery,
+  type WebhookList,
 } from "@awiki/core";
 
 /** Delays before each retry (§10.7); jittered by ±20 %. */
@@ -36,6 +39,8 @@ export interface RequestOptions {
   timeoutMs?: number;
   /** Send an `Idempotency-Key`, reused across retries. Only for routes that take one. */
   idempotent?: boolean;
+  /** Disable automatic retries when a successful response cannot be replayed. */
+  retry?: false;
 }
 
 export interface ApiResponse<T> {
@@ -89,6 +94,20 @@ export class ApiClient {
     return this.options.token !== null;
   }
 
+  createWebhook(body: CreateWebhook): Promise<ApiResponse<CreatedWebhook>> {
+    return this.request("POST", "/webhooks", { body, retry: false });
+  }
+
+  listWebhooks(
+    query: { space?: string; cursor?: string; limit?: number } = {},
+  ): Promise<ApiResponse<WebhookList>> {
+    return this.request("GET", "/webhooks", { query });
+  }
+
+  deleteWebhook(id: string): Promise<ApiResponse<null>> {
+    return this.request("DELETE", `/webhooks/${encodeURIComponent(id)}`);
+  }
+
   listChanges(query: KbChangesQuery): Promise<ApiResponse<KbChanges>> {
     return this.request("GET", "/changes", { query });
   }
@@ -124,7 +143,7 @@ export class ApiClient {
     const sleep = this.options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     const random = this.options.random ?? Math.random;
     for (let attempt = 0; ; attempt++) {
-      const delay = RETRY_DELAYS_MS[attempt];
+      const delay = req.retry === false ? undefined : RETRY_DELAYS_MS[attempt];
       let res: Response;
       try {
         res = await this.fetchWithTimeout(url, init, req.timeoutMs);
