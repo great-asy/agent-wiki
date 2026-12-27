@@ -180,7 +180,7 @@ The binary is `awiki`. Conventions that hold for every command:
 ```
 
 - **One TypeScript monorepo** (pnpm workspaces): `cli` (with the MCP server), `server`, `reader` (browser UI), `core` (types, selectors, rendition, shared by all), `skills`.
-- **Storage.** Metadata in SQLite by default, or in Postgres; same SQL, one migration set. Several instances behind a load balancer come with v0.5. Version bodies and assets are content-addressed blobs on local disk or any S3-compatible store; the DB only holds pointers.
+- **Storage.** Metadata in SQLite by default, or in Postgres; same SQL, one migration set. For several instances behind a load balancer, use [the PostgreSQL and S3 deployment example](docs/deploy/scale/README.md). Version bodies and assets are content-addressed blobs on local disk or any S3-compatible store; the DB only holds pointers.
 - **Search.** SQLite FTS5 / Postgres full-text for keyword search, with Chinese, Japanese and Korean text split so that two characters are enough to find a page. Semantic search is optional and off by default: it needs an embeddings model, local or hosted, and [sends it the text of every page](docs/deploy/semantic-search.md).
 - **Rendering.** Author content is never injected into the platform's DOM. The reader shell (top bar, TOC, comments, presenter bar) wraps the page in a sandboxed iframe served from a separate content origin. Selection and element anchors cross the boundary through `postMessage`.
 - **Background jobs.** Rendition, indexing, covers, PDFs and pictures of comments run in an in-process queue. The last three use headless Chromium, only when it is installed, and pages get no direct network there. Mermaid diagrams are drawn by the server without a browser.
