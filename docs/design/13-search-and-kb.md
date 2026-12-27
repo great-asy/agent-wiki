@@ -57,12 +57,14 @@ kb/team-design/
   INDEX.md                     # table: title, address, updated, url — one line per page
   q4-latency-report.md         # front matter + rendition
   roadmap-deck.md
-  big-spec/                    # renditions > 400 KB split by top-level heading
+  big-spec/                    # renditions > 400 KiB split by top-level heading
     INDEX.md
     01-overview.md
     02-storage.md
   .awiki-mount.json            # scope, server, checkpoint, page → file map
 ```
+
+Measure the UTF-8 rendition before adding front matter. A rendition of exactly 400 KiB stays in one file. Larger renditions have a page index linking to numbered sections in document order. Use the shallowest heading level, or the shallowest subheadings under a single leading H1. Introductory text stays with the first section. A heading-free rendition stays intact as one numbered content section. Code fences are never section boundaries. The page index and every section carry the same provenance and untrusted-content boundary as a single-file page.
 
 Front matter:
 
