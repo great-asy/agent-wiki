@@ -155,11 +155,15 @@ if (engine && PG_URL) {
       await db.query("select pg_terminate_backend($1)", [oldPid]);
       await publish("four");
       expect(await read(/event: page\.published[\s\S]*event: page\.published/)).toContain(base);
+      // The listener waits one second before opening the replacement connection.
       await expect
-        .poll(async () => {
-          const pid = await listenerPid();
-          return pid !== oldPid && pid > 0;
-        })
+        .poll(
+          async () => {
+            const pid = await listenerPid();
+            return pid !== oldPid && pid > 0;
+          },
+          { timeout: 5_000 },
+        )
         .toBe(true);
 
       const thread = await write("POST", `/pages/${page}/comments`, { body: "fix spelling" });
