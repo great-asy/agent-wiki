@@ -77,6 +77,7 @@ import {
   unsubscribe,
 } from "./commands/subscribe.js";
 import { TOKEN_FLAGS, token } from "./commands/token.js";
+import { WEBHOOK_FLAGS, webhook } from "./commands/webhook.js";
 import { type Ctx, FailedWithReport, type Io, type Output } from "./context.js";
 import { COMMAND_HELP, MAIN_HELP } from "./help.js";
 import { renderError } from "./output.js";
@@ -99,6 +100,7 @@ export const COMMANDS: Record<string, { flags: FlagSpec; run: Command }> = {
   password: { flags: PASSWORD_FLAGS, run: password },
   sessions: { flags: SESSIONS_FLAGS, run: sessions },
   invite: { flags: INVITE_FLAGS, run: invite },
+  webhook: { flags: WEBHOOK_FLAGS, run: webhook },
   kb: { flags: KB_FLAGS, run: kb },
   folder: { flags: FOLDER_FLAGS, run: folder },
   space: { flags: SPACE_FLAGS, run: space },

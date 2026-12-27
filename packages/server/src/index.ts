@@ -30,6 +30,7 @@ import { sharingLimiters, sharingRoutes } from "./routes/sharing.js";
 import { spaceRoutes } from "./routes/spaces.js";
 import { tokenRoutes } from "./routes/tokens.js";
 import { versionRoutes } from "./routes/versions.js";
+import { webhookRoutes } from "./routes/webhooks.js";
 import { SearchIndexer } from "./search/indexer.js";
 
 export type { AppDeps, AppEnv, Auth } from "./http/env.js";
@@ -83,6 +84,7 @@ export function createApp(deps?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
     // One outbox poller wakes every waiting stream and watch (§15.2).
     const tail = outbox ?? new OutboxTail(deps.db, deps.config.events?.pollMs ?? 250);
     eventRoutes(app, deps, tail);
+    webhookRoutes(app, deps);
     handoffRoutes(app, deps, tail);
     notificationRoutes(app, deps);
     pageRoutes(app, deps);
