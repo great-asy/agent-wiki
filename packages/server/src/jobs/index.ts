@@ -8,12 +8,14 @@ import type { Clock } from "../store/tx.js";
 import { appText } from "./app-text.js";
 import { CLEANUP_JOB, cleanupHandler } from "./cleanup.js";
 import { coverHandler, cropHandler, pdfHandler } from "./export.js";
+import { READ_FOLD_JOB, readFoldHandler } from "./fold-reads.js";
 import { RENDER_JOB, type RenderDeps, renderHandler } from "./render.js";
 import type { JobHandlers } from "./worker.js";
 
 export * from "./cleanup.js";
 export { READ_STATS_KEEP_DAYS, readStatsCutoff } from "./cleanup-reads.js";
 export * from "./export.js";
+export * from "./fold-reads.js";
 export * from "./queue.js";
 export * from "./render.js";
 export * from "./schedule.js";
@@ -36,7 +38,10 @@ export interface JobDeps {
 export function jobHandlers(deps: JobDeps): JobHandlers {
   const clock = deps.clock ?? { now: Date.now };
   const log = deps.log ?? (() => {});
-  const handlers: JobHandlers = { [CLEANUP_JOB]: cleanupHandler(deps.db, clock, log) };
+  const handlers: JobHandlers = {
+    [CLEANUP_JOB]: cleanupHandler(deps.db, clock, log),
+    [READ_FOLD_JOB]: readFoldHandler(deps.db, clock),
+  };
   const { db, blobs, config, chromium } = deps;
   if (!blobs) return handlers;
   if (!config) return { ...handlers, [RENDER_JOB]: renderHandler({ db, blobs, clock }) };

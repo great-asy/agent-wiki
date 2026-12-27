@@ -3,6 +3,7 @@ import type { ShellInput } from "../input.js";
 import type { ShellMessage } from "../protocol.js";
 import { ApiError, type Asset, deleteAsset, listAssets, type Pdf, requestPdf } from "./api.js";
 import { Icon } from "./Icon.js";
+import { Reads } from "./Reads.js";
 import "./more.css";
 
 /**
@@ -49,7 +50,6 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
   const button = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const { page, version } = input;
-
   // Another version on screen needs another file.
   useEffect(() => setPdf({ step: "options" }), [version.id]);
   useEffect(() => {
@@ -139,6 +139,8 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
                   dateStyle: "medium",
                   timeStyle: "short",
                 })}
+                {/* Read counts (D54) are for signed-in readers only. */}
+                {input.viewer.me && <Reads pageId={page.id} />}
               </p>
             </>
           )}

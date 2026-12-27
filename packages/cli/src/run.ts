@@ -64,6 +64,7 @@ import {
   VERSIONS_FLAGS,
   versions,
 } from "./commands/read.js";
+import { READS_FLAGS, reads } from "./commands/reads.js";
 import { REVIEW_FLAGS, review } from "./commands/review.js";
 import { RELATED_FLAGS, related, SEARCH_FLAGS, search } from "./commands/search.js";
 import { SERVER_FLAGS, server } from "./commands/server.js";
@@ -121,6 +122,7 @@ export const COMMANDS: Record<string, { flags: FlagSpec; run: Command }> = {
   versions: { flags: VERSIONS_FLAGS, run: versions },
   resolve: { flags: RESOLVE_FLAGS, run: resolveCommand },
   read: { flags: READ_FLAGS, run: read },
+  reads: { flags: READS_FLAGS, run: reads },
   content: { flags: CONTENT_FLAGS, run: content },
   diff: { flags: DIFF_FLAGS, run: diff },
   list: { flags: LIST_FLAGS, run: list },

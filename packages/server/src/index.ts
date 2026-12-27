@@ -25,6 +25,7 @@ import { notificationRoutes } from "./routes/notifications.js";
 import { oidcRoutes } from "./routes/oidc.js";
 import { pageRoutes } from "./routes/pages.js";
 import { readerRoutes } from "./routes/reader.js";
+import { readsRoutes } from "./routes/reads.js";
 import { searchRoutes } from "./routes/search.js";
 import { sharingLimiters, sharingRoutes } from "./routes/sharing.js";
 import { spaceRoutes } from "./routes/spaces.js";
@@ -89,6 +90,7 @@ export function createApp(deps?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
     notificationRoutes(app, deps);
     pageRoutes(app, deps);
     versionRoutes(app, deps);
+    readsRoutes(app, deps);
     assetRoutes(app, deps);
     blobRoutes(app, deps);
     exportRoutes(app, deps);

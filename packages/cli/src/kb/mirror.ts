@@ -76,6 +76,8 @@ export async function fetchMarkdown(client: ApiClient, item: KbUpsert) {
     data?: RenditionData[];
   }>("GET", `/pages/${item.page}/rendition`, {
     query: { version: item.version.id, format: "full" },
+    // A mount fetches every page of a space on every sync: not reads (D54, §13.5).
+    purpose: "sync",
   });
   if (body.version.id !== item.version.id) throw unsafe("The server returned a different version.");
   const captions = (body.data ?? []).flatMap((d) =>

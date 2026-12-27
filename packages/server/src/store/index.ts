@@ -8,6 +8,7 @@ export * from "./events.js";
 export * from "./grants.js";
 export * from "./idempotency.js";
 export * from "./pages.js";
+export * from "./read-stats.js";
 export * from "./renditions.js";
 export * from "./secrets.js";
 export * from "./sessions.js";

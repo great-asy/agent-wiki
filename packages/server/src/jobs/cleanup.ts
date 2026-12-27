@@ -7,7 +7,7 @@
  * | Handoffs | 90 days after they finished |
  * | Events | 90 days after `created_at` |
  * | Sessions | past `expires_at` |
- * | Jobs | `done` 7 days, `failed` 30 days after their last update |
+ * | Jobs | `done` 7 days, `failed` 30 days after their last update (not the read fold's `through` marker) |
  * | App file uploads | 7 days after they were sent (the row; the blob stays) |
  * | KB checkpoints | past their seven-day expiry (D50) |
  * | Read records and daily read counts | day before today − 31: the 30-day window plus the fold's lag (D54, cleanup-reads.ts) |
@@ -33,7 +33,8 @@ import type { Db } from "../db/connect.js";
 import type { Database } from "../db/schema.js";
 import { PURGE_AFTER_MS } from "../http/pages.js";
 import type { Ctx } from "../store/context.js";
-import { type Clock, transaction } from "../store/tx.js";
+import { READ_FOLD_MARK_KEY, readsThrough } from "../store/read-stats.js";
+import { type Clock, readCtx, transaction } from "../store/tx.js";
 import { deleteOldPageReaders, deleteOldPageReads, readStatsCutoff } from "./cleanup-reads.js";
 import { purgePageBatch } from "./purge-pages.js";
 import type { JobHandler } from "./worker.js";
@@ -142,11 +143,15 @@ function handoffFinishedBy(cutoff: number) {
 
 type JobEb = ExpressionBuilder<Database, "jobs">;
 
+/** Finished jobs past their days. Never the read fold's `through` marker, which is state, not a job. */
 function jobFinishedBy(doneCutoff: number, failedCutoff: number) {
   return (eb: JobEb) =>
-    eb.or([
-      eb.and([eb("state", "=", "done"), eb("updated_at", "<=", doneCutoff)]),
-      eb.and([eb("state", "=", "failed"), eb("updated_at", "<=", failedCutoff)]),
+    eb.and([
+      eb("key", "!=", READ_FOLD_MARK_KEY),
+      eb.or([
+        eb.and([eb("state", "=", "done"), eb("updated_at", "<=", doneCutoff)]),
+        eb.and([eb("state", "=", "failed"), eb("updated_at", "<=", failedCutoff)]),
+      ]),
     ]);
 }
 
@@ -333,9 +338,9 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
     );
   });
 
-  // Read stats: rows on days no window ending at `through` can still show (D54).
-  // TODO(#192): pass the recorded `through` so a late fold holds rows back.
-  const readCutoff = readStatsCutoff(now);
+  // Read stats: rows on days no window ending at `through` can still show (D54);
+  // a fold that is behind holds rows back.
+  const readCutoff = readStatsCutoff(now, await readsThrough(readCtx(db, clock)));
   await rows("page_readers", (tx) => deleteOldPageReaders(tx, readCutoff, limit));
   await rows("page_reads", (tx) => deleteOldPageReads(tx, readCutoff, limit));
 

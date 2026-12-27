@@ -70,6 +70,33 @@ In --json, "data" and "checks" are { "untrusted": true, "source": …, "items": 
 
 ${UNTRUSTED}
 `,
+  reads: `Usage: awiki reads <page>
+
+How many people read a page in the last 7 and the last 30 finished UTC days,
+up to "through" (normally yesterday; never today). For anyone who can read
+the page; every caller gets the same answer.
+
+  readers  Different people who read it in the window, you included; each
+           person counts once however many days they came back
+  reads    Reader-days: one per person per UTC day they read it, so the
+           same person on 3 days is 1 reader and 3 reads
+
+A read is opening the page in the browser or awiki read (not --data or
+--check), by a signed-in person; reopening it the same UTC day adds nothing.
+KB mounts, metadata, pull, search and anonymous visitors are not reads.
+Numbers are rounded down to a multiple of 5 ("5+" means 5 to 9). A window
+read by fewer than 6 different people shows null for both numbers. The
+answer never says who read the page or when.
+
+${PAGE}
+
+Examples:
+  awiki reads pg_7f3k2m9qx0ab --json
+  awiki reads ./report.html
+
+--json: { "page", "through": "YYYY-MM-DD", "last_7_days": { "readers",
+"reads" }, "last_30_days": { … } }, each number a multiple of 5 or null.
+`,
   content: `Usage: awiki content <page> [--version <n|v_…>] [--out <file> | --raw]
 
 Prints the exact stored body (HTML or Markdown) of a version.

@@ -41,6 +41,8 @@ export interface RequestOptions {
   idempotent?: boolean;
   /** Disable automatic retries when a successful response cannot be replayed. */
   retry?: false;
+  /** `X-Awiki-Purpose`: `sync` for bulk fetches (KB mounts) that are not reads (D54). */
+  purpose?: "read" | "sync";
 }
 
 export interface ApiResponse<T> {
@@ -136,6 +138,7 @@ export class ApiClient {
     if (req.body !== undefined) headers["content-type"] = "application/json";
     if (req.raw) headers["content-type"] = req.raw.type;
     if (req.idempotent) headers["idempotency-key"] = randomUUID();
+    if (req.purpose) headers["x-awiki-purpose"] = req.purpose;
     const init: RequestInit = { method, headers };
     if (req.body !== undefined) init.body = JSON.stringify(req.body);
     if (req.raw) init.body = req.raw.data as Uint8Array<ArrayBuffer>;
