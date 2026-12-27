@@ -44,7 +44,7 @@ Filters: `space`, `folder` (incl. sub-folders), `kind`, `owner`, `updated_after`
 1. **links** between the pages, either way, and the same outside link (§15.6);
 2. **content**: shared uncommon words, rarity counted over readable pages; or mean of top-3 chunk cosine similarities with embeddings;
 3. **metadata**: shared folders the reader can see; same owner and same space as small additions that don't list a page on their own;
-4. **co-reading**: users who read both within 7 days (v0.5, needs read stats §18.6). Reason `co_read`: at least 5 people other than the caller each read both pages on finished UTC days (never today) at most 6 apart, within the 30 days per-person read records are kept. Co-reading alone can list a page, which amends D39. Its detail is the fixed text `read together within 7 days`, never who or how many (D54).
+4. **co-reading**: users who read both within 7 days (v0.5, needs read stats §18.6). Reason `co_read`: at least 6 different people (the caller counted like anyone, so every caller gets the same reasons) each read both pages on finished UTC days (never today) at most 6 apart, within the 30 days per-person read records are kept. Co-reading alone can list a page, which amends D39. Its detail is the fixed text `read together within 7 days`, never who or how many (D54).
 
 The response explains each score (`reasons: [{ type: "folder", detail: "Design" }, { type: "terms", detail: "latency, p99" }]`) so agents can judge relevance.
 

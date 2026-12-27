@@ -72,7 +72,13 @@ const REJECTED: Record<string, string> = {
   "webhook lease without an expiry": `INSERT INTO webhooks (id, creator_id, url, types, created_at, cursor_seq, lease_id, next_attempt_at) VALUES ('wh_lease', 'usr_alice0000000', 'https://example.org', '[]', ${T}, 0, 'lease', ${T})`,
   "read record for a missing page (D54)": `INSERT INTO page_readers (page_id, day, user_id, reads, last_at) VALUES ('pg_nopage0000000', ${TDAY}, 'usr_alice0000000', 1, ${T})`,
   "read record for a missing user (D54)": `INSERT INTO page_readers (page_id, day, user_id, reads, last_at) VALUES ('pg_page00000000', ${TDAY}, 'usr_nobody000000', 1, ${T})`,
-  "read record on a negative day (D54)": `INSERT INTO page_readers (page_id, day, user_id, reads, last_at) VALUES ('pg_page00000000', -1, 'usr_alice0000000', 1, -1)`,
+  // In page_readers, day >= 0 follows from last_at >= 0 and last_at / 86400000 = day, so no
+  // row breaks it alone. The first row breaks only last_at >= 0 (-1 / 86400000 is 0 on both
+  // engines); the second keeps the day equation and breaks both >= 0 checks; page_reads has
+  // no time, so its row breaks day >= 0 alone.
+  "read record with a negative time on day 0 (D54)": `INSERT INTO page_readers (page_id, day, user_id, reads, last_at) VALUES ('pg_page00000000', 0, 'usr_alice0000000', 1, -1)`,
+  "read record on a negative day, its time on that day (D54)": `INSERT INTO page_readers (page_id, day, user_id, reads, last_at) VALUES ('pg_page00000000', -1, 'usr_alice0000000', 1, -86400000)`,
+  "daily reads on a negative day (D54)": `INSERT INTO page_reads (page_id, day, readers, reads) VALUES ('pg_page00000000', -1, 1, 1)`,
   "read record with no reads (D54)": `INSERT INTO page_readers (page_id, day, user_id, reads, last_at) VALUES ('pg_page00000000', ${TDAY}, 'usr_alice0000000', 0, ${T})`,
   "read record whose last read is the day before (D54)": `INSERT INTO page_readers (page_id, day, user_id, reads, last_at) VALUES ('pg_page00000000', ${TDAY + 1}, 'usr_alice0000000', 1, ${T})`,
   "read record whose last read is the day after (D54)": `INSERT INTO page_readers (page_id, day, user_id, reads, last_at) VALUES ('pg_page00000000', ${TDAY - 1}, 'usr_alice0000000', 1, ${T})`,

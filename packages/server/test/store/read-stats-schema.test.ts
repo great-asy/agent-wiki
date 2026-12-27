@@ -14,7 +14,8 @@ import { ENGINES, useDb } from "./harness.js";
  * `countRead`, `fold`, `throughDay`, `answer`, `coReaders` and `cleanupCutoff`
  * below are written in this test file. They pin what the schema must support
  * and what D54 means in numbers (the repeat rule across midnight, windows
- * shown whole, rounding, `through`, the co-reading join). #192 (counts) and
+ * shown whole, the same answer for every caller, rounding, `through`, the
+ * fold's grace period and upsert, the co-reading join). #192 (counts) and
  * #193 (co-reading) implement them in the server and should move these tests
  * onto the real code, keeping the cases.
  */
@@ -27,8 +28,11 @@ const REPEAT_MS = 30 * MIN_MS;
 const READER_RETENTION_DAYS = 30;
 /** Two reads co-occur when their UTC days are at most 6 apart (§13.4). */
 const CO_READ_WINDOW_DAYS = 7;
-/** People other than the caller a window, or a co-read pair, needs (D54). */
-const MIN_OTHERS = 5;
+/**
+ * Different people a window, or a co-read pair, needs, everyone counted, the
+ * caller too (D54): the same for every caller, and at least 5 besides any one.
+ */
+const MIN_READERS = 6;
 /** Shown numbers are rounded down to a multiple of this (D54). */
 const STEP = 5;
 
@@ -68,7 +72,15 @@ async function readOn(db: Db, pageId: string, userId: string, day: number, reads
     .execute();
 }
 
-/** Reference hourly fold: one `page_reads` row per page for a finished day. */
+/** A day is folded only once it has been over for an hour (D54, §18.6). */
+const FOLD_GRACE_MS = 60 * MIN_MS;
+const foldable = (now: number, day: number) => now >= (day + 1) * DAY_MS + FOLD_GRACE_MS;
+
+/**
+ * Reference hourly fold: one `page_reads` row per page for a finished day,
+ * recomputed from `page_readers` and upserted, so folding a day again picks
+ * up reads written after the first fold (D54, §18.6).
+ */
 async function fold(db: Db, day: number) {
   const rows = await db.kysely
     .selectFrom("page_readers")
@@ -84,7 +96,11 @@ async function fold(db: Db, day: number) {
     await db.kysely
       .insertInto("page_reads")
       .values({ page_id: r.page_id, day, readers: Number(r.readers), reads: Number(r.reads) })
-      .onConflict((oc) => oc.columns(["page_id", "day"]).doNothing())
+      .onConflict((oc) =>
+        oc
+          .columns(["page_id", "day"])
+          .doUpdateSet({ readers: Number(r.readers), reads: Number(r.reads) }),
+      )
       .execute();
 }
 
@@ -101,30 +117,32 @@ type Answer = { last_7_days: Window; last_30_days: Window; all_time: { reads: nu
 
 const step = (n: number) => Math.floor(n / STEP) * STEP;
 
-async function window(db: Db, pageId: string, caller: string, from: number, to: number) {
+/** No caller parameter: the answer never depends on who asks (D54). */
+async function window(db: Db, pageId: string, from: number, to: number) {
   const row = await db.kysely
     .selectFrom("page_readers")
     .select((eb) => [
       sql<number | string>`count(distinct user_id)`.as("readers"),
       eb.fn.sum<number | string>("reads").as("reads"),
-      sql<number | string>`count(distinct case when user_id <> ${caller} then user_id end)`.as(
-        "others",
-      ),
     ])
     .where("page_id", "=", pageId)
     .where("day", ">=", from)
     .where("day", "<=", to)
     .executeTakeFirstOrThrow();
-  const shown = Number(row.others) >= MIN_OTHERS;
+  const shown = Number(row.readers) >= MIN_READERS;
   return shown
     ? { readers: step(Number(row.readers)), reads: step(Number(row.reads)) }
     : { readers: null, reads: null };
 }
 
-/** Reference read path for `GET /pages/:id/reads` (D54). */
-async function answer(db: Db, pageId: string, caller: string, through: number): Promise<Answer> {
-  const last_7_days = await window(db, pageId, caller, through - 6, through);
-  const last_30_days = await window(db, pageId, caller, through - 29, through);
+/**
+ * Reference read path for `GET /pages/:id/reads` (D54). The route checks
+ * `canRead` for the caller first; past that, the caller plays no part, so
+ * `_caller` is taken (as the route has it) and deliberately unused.
+ */
+async function answer(db: Db, pageId: string, _caller: string, through: number): Promise<Answer> {
+  const last_7_days = await window(db, pageId, through - 6, through);
+  const last_30_days = await window(db, pageId, through - 29, through);
   let all: number | null = null;
   if (last_30_days.reads !== null) {
     const row = await db.kysely
@@ -139,11 +157,12 @@ async function answer(db: Db, pageId: string, caller: string, through: number): 
 }
 
 /**
- * Reference co-reading join (#193): distinct readers of both pages, other
- * than `caller`, on finished days at most 6 apart. Runs on page_readers_user
- * (user_id, day, page_id) for `y`.
+ * Reference co-reading join (#193): distinct readers of both pages, everyone
+ * counted, on finished days at most 6 apart; `co_read` once it reaches
+ * MIN_READERS. `_caller` is deliberately unused: the reason is the same for
+ * every caller (D54). Runs on page_readers_user (user_id, day, page_id) for `y`.
  */
-async function coReaders(db: Db, a: string, b: string, caller: string, today: number) {
+async function coReaders(db: Db, a: string, b: string, _caller: string, today: number) {
   const span = CO_READ_WINDOW_DAYS - 1;
   const row = await db.kysely
     .selectFrom("page_readers as x")
@@ -157,7 +176,6 @@ async function coReaders(db: Db, a: string, b: string, caller: string, today: nu
     .where("y.page_id", "=", b)
     .where("x.day", "<", today)
     .where("y.day", "<", today)
-    .where("x.user_id", "!=", caller)
     .select((eb) => eb.fn.count<number | string>("x.user_id").distinct().as("n"))
     .executeTakeFirstOrThrow();
   return Number(row.n);
@@ -266,7 +284,7 @@ for (const engine of ENGINES) {
       expect(throughDay(today, today)).toBe(today - 1); // a fold of today never shows
     });
 
-    it("hides a whole window, reads too, when fewer than 5 others read the page", async () => {
+    it("hides a whole window, reads too, when fewer than 6 people read the page", async () => {
       // A page shared with two people: the other one read it 6 times.
       const { db, owner, pages, users, today } = await setup(1, 1);
       const [a] = pages as [string];
@@ -284,17 +302,39 @@ for (const engine of ENGINES) {
       for (const w of [got.last_7_days, got.last_30_days]) expect(w.reads).toBeNull();
     });
 
-    it("needs 5 readers other than the caller, but counts the caller once shown", async () => {
-      const { db, pages, users, today } = await setup(1, 6);
+    it("needs 6 different readers, everyone counted", async () => {
+      const { db, owner, pages, users, today } = await setup(1, 6);
       const [a] = pages as [string];
-      const five = users.slice(0, 5);
-      const outsider = users[5] as string;
-      for (const u of five) await readOn(db, a, u, today - 2);
+      for (const u of users.slice(0, 5)) await readOn(db, a, u, today - 2);
       await fold(db, today - 2);
-      const reader = await answer(db, a, five[0] as string, today - 1);
-      expect(reader.last_30_days).toEqual({ readers: null, reads: null }); // 4 others
-      const notReader = await answer(db, a, outsider, today - 1);
-      expect(notReader.last_30_days).toEqual({ readers: 5, reads: 5 });
+      expect((await answer(db, a, owner, today - 1)).last_30_days).toEqual({
+        readers: null,
+        reads: null,
+      });
+      await readOn(db, a, users[5] as string, today - 2);
+      await fold(db, today - 2);
+      // 6 readers show as 5 (rounded down), and any one of them has 5 others behind it.
+      expect((await answer(db, a, owner, today - 1)).last_30_days).toEqual({
+        readers: 5,
+        reads: 5,
+      });
+    });
+
+    it("gives two callers the same answer, one who read the page and one who didn't", async () => {
+      // The attack on a per-caller threshold: X (no reads) and Y (a reader)
+      // compare answers. If they could differ, the total would be pinned.
+      const { db, pages, users, today } = await setup(1, 9);
+      const [a] = pages as [string];
+      const [x, ...readers] = users as [string, ...string[]];
+      const y = readers[0] as string;
+      for (let n = 1; n <= readers.length; n++) {
+        await readOn(db, a, readers[n - 1] as string, today - 2);
+        await fold(db, today - 2);
+        const ax = await answer(db, a, x, today - 1);
+        const ay = await answer(db, a, y, today - 1);
+        expect(ay, `${n} readers`).toEqual(ax);
+        expect(ax.last_30_days.readers, `${n} readers`).toBe(n >= MIN_READERS ? step(n) : null);
+      }
     });
 
     it("gives the same answer whatever the hidden window holds, so subtracting finds nothing", async () => {
@@ -334,10 +374,36 @@ for (const engine of ENGINES) {
       expect((after[0]?.all_time.reads as number) - (before[0]?.all_time.reads as number)).toBe(0);
     });
 
-    it("counts co-readers on finished days only, within 7 days, never the caller", async () => {
-      const { db, pages, users, today } = await setup(2, 8);
+    it("still lets a caller who injects reads see whether anyone else read (D54, What remains)", async () => {
+      // Pins the known weakness, so a stronger rule (D54 options) has to change
+      // this test on purpose. Six people read P1 and P2 alike; the attacker,
+      // one of them, reads both until the total sits one below a step (9).
+      const { db, owner, pages, users, today } = await setup(2, 7);
+      const [p1, p2] = pages as [string, string];
+      const [attacker, ...rest] = users as [string, ...string[]];
+      const others = rest.slice(0, 5);
+      const d = today - 1;
+      for (const p of [p1, p2]) {
+        for (const u of others) await readOn(db, p, u, d - 5);
+        await readOn(db, p, attacker, d - 5, 4);
+      }
+      await fold(db, d - 5);
+      const before = [await answer(db, p1, owner, d - 1), await answer(db, p2, owner, d - 1)];
+      expect(before[0]).toEqual(before[1]);
+      expect(before[0]?.all_time).toEqual({ reads: 5 }); // 9 underneath
+      // Day d: on P2 one other person reads once; on P1 nobody does.
+      await readOn(db, p2, rest[5] as string, d);
+      await fold(db, d);
+      const after = [await answer(db, p1, owner, d), await answer(db, p2, owner, d)];
+      expect(after[0]?.all_time).toEqual({ reads: 5 });
+      expect(after[1]?.all_time).toEqual({ reads: 10 }); // the attacker learns "someone read on d"
+    });
+
+    it("counts co-readers on finished days only, within 7 days, the caller like anyone", async () => {
+      const { db, pages, users, today } = await setup(2, 9);
       const [a, b] = pages as [string, string];
-      const [u1, u2, u3, u4, u5, u6, caller, late] = users as [
+      const [u1, u2, u3, u4, u5, u6, u7, caller, late] = users as [
+        string,
         string,
         string,
         string,
@@ -347,41 +413,69 @@ for (const engine of ENGINES) {
         string,
         string,
       ];
+      const outsider = u7;
       const d = today - 10;
 
       for (const u of [u1, u2, u3, u4, u5, u6, caller]) await readOn(db, a, u, d);
       await readOn(db, b, u1, d + 6); // 7th day: inside
       await readOn(db, b, u2, d - 6); // inside, the other way
       await readOn(db, b, u3, d + 7); // 8th day: outside
-      await readOn(db, b, caller, d); // the caller, never counted
+      await readOn(db, b, caller, d); // the caller counts like anyone
       await readOn(db, b, u4, d + 1);
-      expect(await coReaders(db, a, b, caller, today)).toBe(3);
+      expect(await coReaders(db, a, b, caller, today)).toBe(4);
 
       await readOn(db, b, u5, d + 3);
-      expect(await coReaders(db, a, b, caller, today)).toBe(4);
-      expect((await coReaders(db, a, b, caller, today)) >= MIN_OTHERS).toBe(false);
+      expect(await coReaders(db, a, b, caller, today)).toBe(5);
+      expect((await coReaders(db, a, b, caller, today)) >= MIN_READERS).toBe(false);
 
       // Today's reads never count, so the reason can't appear the moment someone reads.
       await readOn(db, a, late, today);
       await readOn(db, b, late, today);
-      expect(await coReaders(db, a, b, caller, today)).toBe(4);
+      expect(await coReaders(db, a, b, caller, today)).toBe(5);
 
       await readOn(db, b, u6, d + 2);
-      expect(await coReaders(db, a, b, caller, today)).toBe(MIN_OTHERS);
+      expect(await coReaders(db, a, b, caller, today)).toBe(MIN_READERS);
+      // The same for a caller who read neither page, so comparing reasons pins nothing.
+      expect(await coReaders(db, a, b, outsider, today)).toBe(MIN_READERS);
       // Symmetric: the window is about the two days, not which page came first.
-      expect(await coReaders(db, b, a, caller, today)).toBe(MIN_OTHERS);
+      expect(await coReaders(db, b, a, caller, today)).toBe(MIN_READERS);
+    });
+
+    it("folds a day only after an hour's grace, and folding again picks up late reads", async () => {
+      const { db, owner, pages, users, today } = await setup(1, 7);
+      const [a] = pages as [string];
+      const d = today - 2;
+      const end = (d + 1) * DAY_MS;
+      expect(foldable(end, d)).toBe(false); // midnight: requests may still be in flight
+      expect(foldable(end + FOLD_GRACE_MS - 1, d)).toBe(false);
+      expect(foldable(end + FOLD_GRACE_MS, d)).toBe(true);
+
+      for (const u of users.slice(0, 6)) await readOn(db, a, u, d);
+      await fold(db, d);
+      // A read written for day d after d was folded: a slow clock, or a request over midnight.
+      await readOn(db, a, users[6] as string, d, 4);
+      await fold(db, d); // the next hourly run refolds it: an upsert, not insert-if-absent
+      const row = await db.kysely
+        .selectFrom("page_reads")
+        .select(["readers", "reads"])
+        .where("page_id", "=", a)
+        .where("day", "=", d)
+        .executeTakeFirstOrThrow();
+      expect([row.readers, row.reads]).toEqual([7, 10]);
+      expect((await answer(db, a, owner, today - 1)).all_time).toEqual({ reads: 10 });
     });
 
     it.runIf(engine.name === "sqlite")(
       "joins the other page's co-readers from page_readers_user alone",
       async () => {
-        const { db, owner, pages, today } = await setup(2);
+        const { db, pages, today } = await setup(2);
         const [a, b] = pages as [string, string];
         const plan = await sql<{ detail: string }>`EXPLAIN QUERY PLAN
           SELECT count(DISTINCT x.user_id) FROM page_readers x
           JOIN page_readers y ON y.user_id = x.user_id AND y.day BETWEEN x.day - 6 AND x.day + 6
-          WHERE x.page_id = ${a} AND y.page_id = ${b} AND x.day < ${today} AND y.day < ${today}
-            AND x.user_id <> ${owner}`.execute(db.kysely);
+          WHERE x.page_id = ${a} AND y.page_id = ${b} AND x.day < ${today} AND y.day < ${today}`.execute(
+          db.kysely,
+        );
         const y = plan.rows.map((r) => r.detail).find((d) => /\bAS y\b|\by\b USING/.test(d));
         expect(y).toMatch(/USING COVERING INDEX page_readers_user/);
       },

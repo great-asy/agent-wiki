@@ -401,8 +401,13 @@ describe("read stats contract (D54)", () => {
     expect(shown.properties.reads.$ref).toBe(ref("ReadCount").$ref);
     expect(hidden.properties).toEqual({ readers: { type: "null" }, reads: { type: "null" } });
     for (const s of [shown, hidden]) expect(s.required).toEqual(["readers", "reads"]);
-    expect(schemas.ReadWindow.description).toContain("at least 5 people other than the caller");
-    expect(flat(op.description)).toContain("at least 5 people other than the caller");
+    expect(flat(schemas.ReadWindow.description)).toContain("at least 6 different people");
+    expect(flat(op.description)).toContain("at least 6 different people");
+    // The threshold doesn't depend on the caller: comparing answers pins nothing.
+    expect(flat(schemas.ReadWindow.description)).toContain("the same for every caller");
+    expect(flat(op.description)).toContain("Every caller gets the same answer");
+    for (const t of [op.description, schemas.ReadWindow.description])
+      expect(flat(t)).not.toContain("other than the caller");
     for (const ex of examples)
       for (const w of [ex.last_7_days, ex.last_30_days]) {
         expect(w.readers === null).toBe(w.reads === null);
@@ -415,8 +420,16 @@ describe("read stats contract (D54)", () => {
     });
   });
 
-  it("rounds every shown number down to a multiple of 5, so subtracting gives no exact count", () => {
+  it("rounds every shown number down to a multiple of 5, and doesn't overclaim", () => {
     expect(schemas.ReadCount).toMatchObject({ type: "integer", minimum: 5, multipleOf: 5 });
+    // Rounding doesn't stop a caller who injects reads; the text must say so (D54).
+    expect(flat(op.description)).toContain("not a privacy guarantee");
+    expect(flat(op.description)).toContain('"What remains"');
+    expect(flat(schemas.ReadCount.description)).not.toMatch(/never differ|no exact/);
+    expect(flat(op.description)).not.toMatch(/gives the exact number|no exact count/);
+    expect(flat(schemas.PageReads.properties.all_time.description)).toContain(
+      "may come from fewer than 6 people",
+    );
     expect(schemas.PageReads.properties.all_time.properties.reads.oneOf).toEqual([
       ref("ReadCount"),
       { type: "null" },
@@ -477,7 +490,8 @@ describe("read stats contract (D54)", () => {
     expect(item.type.enum).toContain("co_read");
     const why = flat(item.type.description);
     expect(why).toContain("amends D39");
-    expect(why).toContain("at least 5 people other than the caller");
+    expect(why).toContain("at least 6 different people, the caller counted like anyone");
+    expect(why).toContain("The same for every caller");
     expect(why).toContain("finished UTC days (never today)");
     expect(why).toContain("at most 6 days apart (a 7-day window)");
     expect(why).toContain("within the 30 days");
