@@ -7,7 +7,12 @@ export interface Clock {
 
 /** A Ctx on the plain connection, for reads. */
 export function readCtx(db: Db, clock: Clock = { now: Date.now }): Ctx {
-  return { q: db.kysely, dialect: db.dialect, now: clock.now };
+  return {
+    q: db.kysely,
+    dialect: db.dialect,
+    now: clock.now,
+    ...(db.eventListener && { eventChannel: db.eventListener.channel }),
+  };
 }
 
 /**
@@ -24,7 +29,5 @@ export function transaction<T>(
   fn: (ctx: Ctx) => Promise<T>,
   clock: Clock = { now: Date.now },
 ): Promise<T> {
-  return db.kysely
-    .transaction()
-    .execute((trx) => fn({ q: trx, dialect: db.dialect, now: clock.now }));
+  return db.kysely.transaction().execute((trx) => fn({ ...readCtx(db, clock), q: trx }));
 }

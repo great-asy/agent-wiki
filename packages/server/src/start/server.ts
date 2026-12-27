@@ -16,6 +16,7 @@ import { checkOrigins, type ServerConfig } from "../config.js";
 import { createContentApp } from "../content/app.js";
 import { type Db, openPostgres, openSqlite } from "../db/connect.js";
 import { migrate } from "../db/migrate.js";
+import { OutboxTail } from "../events/tail.js";
 import { createApp } from "../index.js";
 import { CleanupScheduler, JobWorker, jobHandlers } from "../jobs/index.js";
 import { Embedder } from "../search/embedder.js";
@@ -154,6 +155,7 @@ export async function startServer(
         ...(start.databaseCa ? { ca: start.databaseCa } : {}),
       })
     : openSqlite(join(start.dataDir, "awiki.sqlite"));
+  const tail = new OutboxTail(db, 250);
   const opened: ServerType[] = [];
   try {
     await migrate(db);
@@ -191,7 +193,7 @@ export async function startServer(
     });
     const cleanup = new CleanupScheduler({ db, log, onScheduled: () => jobs.wake() });
     const deps = { db, blobs, config, indexer, ...vectors, ...browser };
-    const appFetch = createApp(deps).fetch;
+    const appFetch = createApp(deps, tail).fetch;
     const contentFetch = createContentApp(deps).fetch;
     let app: ServerType;
     let content: ServerType;
@@ -229,6 +231,7 @@ export async function startServer(
       bootstrapPassword,
       warnings,
       close: () => {
+        tail.close();
         cleanup.stop();
         return shutDown({
           servers: opened.map((s) => () => new Promise<void>((r) => s.close(() => r()))),
@@ -246,6 +249,7 @@ export async function startServer(
       },
     };
   } catch (err) {
+    tail.close();
     await Promise.all(opened.map((s) => new Promise<void>((r) => s.close(() => r()))));
     await db.close();
     throw err;

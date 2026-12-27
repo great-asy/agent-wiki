@@ -7,6 +7,7 @@ import type { Database } from "../db/schema.js";
 export interface Ctx {
   q: Kysely<Database>;
   dialect: Dialect;
+  eventChannel?: string;
   now: () => number;
 }
 
