@@ -1,0 +1,42 @@
+name: awiki-scale
+x-server: &server
+  build:
+    context: ../../..
+  environment: &common
+    AWIKI_DATABASE_URL: ${AWIKI_DATABASE_URL:?set the shared Postgres URL}
+    AWIKI_DATABASE_DIRECT_URL: ${AWIKI_DATABASE_DIRECT_URL:-${AWIKI_DATABASE_URL}}
+    AWIKI_DATABASE_SCHEMA: ${AWIKI_DATABASE_SCHEMA:-awiki}
+    AWIKI_BLOBS: ${AWIKI_BLOBS:?set the private S3 bucket URL}
+    AWIKI_S3_ACCESS_KEY_ID: ${AWIKI_S3_ACCESS_KEY_ID:?set the S3 access key}
+    AWIKI_S3_SECRET_ACCESS_KEY: ${AWIKI_S3_SECRET_ACCESS_KEY:?set the S3 secret key}
+    AWIKI_S3_ENDPOINT:
+    AWIKI_S3_REGION:
+    AWIKI_S3_SESSION_TOKEN:
+    AWIKI_DATABASE_CA:
+    AWIKI_PASS_KEY: ${AWIKI_PASS_KEY:?set one persistent key for both replicas}
+    AWIKI_PUBLIC_URL: ${AWIKI_PUBLIC_URL:-http://localhost:7420}
+    AWIKI_CONTENT_URL: ${AWIKI_CONTENT_URL:-http://127.0.0.1:7421}
+    AWIKI_PORT: 7420
+    AWIKI_CONTENT_PORT: 7421
+    AWIKI_TRUST_PROXY: 1
+  stop_grace_period: 20s
+services:
+  wiki-a:
+    <<: *server
+    environment:
+      <<: *common
+      AWIKI_BOOTSTRAP_ADMIN: ${AWIKI_BOOTSTRAP_ADMIN:-admin}
+  wiki-b:
+    <<: *server
+  proxy:
+    image: nginx:stable-alpine
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:7420:7420"
+      - "127.0.0.1:7421:7421"
+    depends_on:
+      wiki-a:
+        condition: service_healthy
+      wiki-b:
+        condition: service_healthy
