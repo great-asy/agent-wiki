@@ -43,6 +43,7 @@ Commands:
   pull <page>        Bring a local file up to the live version (merges local edits)
   get <page>         Show a page and one of its versions
   read <page>        Print a page as Markdown (--section, --data, --check)
+  reads <page>       How many people read a page in the last 7 and 30 days
   content <page>     Print or save the exact stored body of a version
   pdf <page>         Save a page as a PDF
   versions <page>    List a page's versions

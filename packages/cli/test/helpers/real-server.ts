@@ -9,6 +9,7 @@ import {
   MemoryBlobStore,
   migrate,
   openSqlite,
+  ReadRecorder,
   SearchIndexer,
   transaction,
 } from "@awiki/server";
@@ -30,6 +31,9 @@ export let app: ReturnType<typeof createApp>;
 let indexer: SearchIndexer;
 /** Waits until everything written so far is searchable. */
 export const indexed = () => indexer.idle();
+let reads: ReadRecorder;
+/** Waits until every counted read so far is written (the server writes them in the background). */
+export const readsWritten = () => reads.idle();
 
 export function useRealServer(): void {
   beforeAll(async () => {
@@ -37,10 +41,12 @@ export function useRealServer(): void {
     await migrate(db);
     const blobs = new MemoryBlobStore();
     indexer = new SearchIndexer({ db, blobs, clock });
+    reads = new ReadRecorder({ db, clock });
     app = createApp({
       db,
       blobs,
       indexer,
+      reads,
       config: { publicUrl: SERVER, contentUrl: "http://127.0.0.1:7421" },
       clock,
     });
@@ -57,7 +63,7 @@ export function useRealServer(): void {
   });
 
   afterAll(async () => {
-    await indexer.close();
+    await Promise.all([indexer.close(), reads.close()]);
     await db.close();
   });
 }

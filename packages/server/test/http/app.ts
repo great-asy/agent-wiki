@@ -7,6 +7,7 @@ import {
   type Embedder,
   hashPassword,
   MemoryBlobStore,
+  ReadRecorder,
   SearchIndexer,
   type ServerConfig,
   transaction,
@@ -25,17 +26,25 @@ export function useApp(engine: Engine, config: ServerConfig = CONFIG, embedder?:
   const t = useDb(engine);
   let app: Hono<AppEnv> | undefined;
   let indexer: SearchIndexer | undefined;
+  let reads: ReadRecorder | undefined;
   const blobs = new MemoryBlobStore();
   const get = () => {
     if (!app) {
       const base = { db: t.db(), blobs, config, clock: t.clock };
       const deps = embedder ? { ...base, vectors: new Vectors(base, embedder) } : base;
       indexer = new SearchIndexer(deps);
-      app = createApp({ ...deps, indexer });
+      reads = new ReadRecorder(deps);
+      app = createApp({ ...deps, indexer, reads });
     }
     return app;
   };
-  afterAll(() => indexer?.close());
+  // Before the database closes (hooks after run last-registered first).
+  afterAll(() => Promise.all([indexer?.close(), reads?.close()]));
+  /** Waits until every counted read so far is written (they are written in the background). */
+  const readsWritten = async () => {
+    get();
+    await reads?.idle();
+  };
   /** Waits until everything written so far is searchable. */
   const indexed = async () => {
     get();
@@ -112,7 +121,7 @@ export function useApp(engine: Engine, config: ServerConfig = CONFIG, embedder?:
     return res.json as { token: { id: string; scopes: string[] }; secret: string };
   }
 
-  return { ...t, app: get, blobs, indexed, call, user, signIn, token };
+  return { ...t, app: get, blobs, indexed, readsWritten, call, user, signIn, token };
 }
 
 export function cookieFrom(headers: Headers): string {

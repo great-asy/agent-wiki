@@ -9,6 +9,7 @@ import { idempotentWrite } from "../http/idempotent.js";
 import { pageJson, versionJson } from "../http/page-json.js";
 import { loadPage, notFound, parseVersionSelector, resolveVersion } from "../http/pages.js";
 import { parseUpdate, writerOf } from "../http/publish-body.js";
+import { countRead } from "../http/record-read.js";
 import { appBody, publishVersion, storeBody } from "../publish.js";
 import { RENDERER, readRendition } from "../rendition.js";
 import { loadPageAccess } from "../store/pages.js";
@@ -162,7 +163,7 @@ export function versionRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       }
       markdown = part;
     }
-    return c.json({
+    const body = {
       version: { id: v.id, number: v.number },
       title: r.title,
       markdown: format === "full" ? markdown : "",
@@ -170,7 +171,11 @@ export function versionRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
         format === "checks" ? [] : [...r.data, ...((await deps.captions?.read(ctx, v.id)) ?? [])],
       checks: format === "data" ? [] : r.checks,
       renderer: RENDERER,
-    });
+    };
+    // A full rendition, any section, is a read (D54); data and checks aren't.
+    // Written in the background: the response doesn't wait for it.
+    if (format === "full") countRead(c, deps, c.get("auth").actor, page.id);
+    return c.json(body);
   });
 
   app.get(`${P}/pages/:page_id/diff`, async (c) => {

@@ -25,6 +25,7 @@ export * from "./page-text.js";
 export * from "./permissions.js";
 export * from "./permissions-forks.js";
 export * from "./permissions-sql.js";
+export * from "./reads.js";
 export * from "./rendition/index.js";
 export * from "./search-terms.js";
 export * from "./selector.js";

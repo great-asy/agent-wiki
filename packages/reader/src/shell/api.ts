@@ -61,6 +61,32 @@ export async function updateSharing(
   return { visibility: page.visibility, link_edit: page.link_edit };
 }
 
+/** A read-count window (D54): both numbers, multiples of 5, or both null (not shown). */
+export type ReadWindow = { readers: number; reads: number } | { readers: null; reads: null };
+
+export interface PageReads {
+  through: string;
+  last_7_days: ReadWindow;
+  last_30_days: ReadWindow;
+}
+
+const isWindow = (w: unknown): w is ReadWindow => {
+  const x = w as { readers?: unknown; reads?: unknown } | null;
+  return (
+    !!x &&
+    ((x.readers === null && x.reads === null) ||
+      (typeof x.readers === "number" && typeof x.reads === "number"))
+  );
+};
+
+/** `GET /pages/:id/reads`; null when the answer isn't one (nothing is shown then). */
+export async function pageReads(pageId: string): Promise<PageReads | null> {
+  const r = await call<Partial<PageReads> | null>("GET", `/pages/${enc(pageId)}/reads`);
+  if (!r || typeof r.through !== "string" || !isWindow(r.last_7_days) || !isWindow(r.last_30_days))
+    return null;
+  return { through: r.through, last_7_days: r.last_7_days, last_30_days: r.last_30_days };
+}
+
 export async function listGrants(pageId: string): Promise<Grant[]> {
   const out: Grant[] = [];
   let cursor: string | null = null;

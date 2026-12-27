@@ -15,9 +15,9 @@
  * A row of day d is kept on day d + 31 and deleted from day d + 32 on. When
  * the fold is further behind, the window ending at `through` reaches back to
  * `through` − 29, and nothing in it is deleted: the cutoff becomes
- * min(today − 31, through − 29). #192 records `through`; until then the
- * cleanup has none and uses today − 31 (nothing writes these tables before
- * #192 either).
+ * min(today − 31, through − 29). `through` is what the hourly read fold has
+ * recorded (`readsThrough`, fold-reads.ts); before the first fold there is
+ * none and the cleanup uses today − 31.
  */
 import type { Ctx } from "../store/context.js";
 
