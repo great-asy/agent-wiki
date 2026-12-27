@@ -25,6 +25,10 @@ export function authRoutes(app: Hono<AppEnv>, deps: AppDeps, failures: FixedWind
   const P = API_PREFIX;
 
   app.post(`${P}/auth/login`, async (c) => {
+    if (deps.config.signup === "oidc-only")
+      throw new AwikiError("forbidden", "Use OpenID Connect to sign in.", {
+        hint: "Run awiki login <url> and complete browser sign-in.",
+      });
     const body = await jsonBody(c);
     const handle = field.string(body, "handle", { max: 64 });
     const password = field.string(body, "password", { max: 1024 });

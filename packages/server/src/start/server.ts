@@ -163,6 +163,8 @@ export async function startServer(
     await migrate(db);
     const config: ServerConfig = {
       publicUrl: start.publicUrl,
+      signup: start.signup,
+      oidc: start.oidc,
       contentUrl: start.contentUrl,
       passKey: await loadPassKey(start.dataDir, env),
       contentExternal: start.contentExternal,

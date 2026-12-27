@@ -22,6 +22,7 @@ import { inviteLimiter, inviteRoutes } from "./routes/invites.js";
 import { loginPages } from "./routes/login-pages.js";
 import { metricsRoutes } from "./routes/metrics.js";
 import { notificationRoutes } from "./routes/notifications.js";
+import { oidcRoutes } from "./routes/oidc.js";
 import { pageRoutes } from "./routes/pages.js";
 import { readerRoutes } from "./routes/reader.js";
 import { searchRoutes } from "./routes/search.js";
@@ -94,6 +95,7 @@ export function createApp(deps?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
     searchRoutes(app, deps);
     changesRoutes(app, deps);
     loginPages(app, deps, failures);
+    oidcRoutes(app, deps);
     const unlockFailures = unlockLimiter(deps.clock);
     contentAccessRoutes(app, deps, unlockFailures);
     readerRoutes(app, deps, unlockFailures, sharing.request);
