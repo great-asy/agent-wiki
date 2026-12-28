@@ -36,12 +36,12 @@ Unexpected server errors are always `internal` with a generic message; stack tra
 
 | Code | HTTP | Retryable | When | `details` | CLI exit |
 | --- | --- | --- | --- | --- | --- |
-| `invalid_argument` | 400 | no | Bad selector, bad field, bad flag combination | `{ field?, reason? }` | 2 |
+| `invalid_argument` | 400 | no | Bad selector, bad field, bad flag combination; forking or proposing a version of a kind that can't be forked (D55) | `{ field?, reason? }`; forks and proposals: `reason: "unsupported_kind"` (with `kind`), `"no_changes"`, `"head_not_newer"` | 2 |
 | `unauthenticated` | 401 | no | No or invalid session/token, token expired or revoked | `{ reason: "missing" \| "invalid" \| "expired" \| "revoked" }` | 3 |
 | `forbidden` | 403 | no | Authenticated but not allowed; password page locked; token scope missing; commenting while signed out or with comments turned off; claiming a handoff that targets someone else | `{ need: "read" \| "edit" \| "manage" \| "comment" \| "handoff" \| "<scope>", reason?: "password_required" \| "scope" \| "space_restricted" \| "comments_off" \| "not_target" }` | 4 |
 | `not_found` | 404 | no | No such resource, **or** exists but unreadable (§12.9) | `{}` (never confirms existence) | 5 |
 | `gone` | 410 | no | Soft-deleted page, shown only to those who can manage it | `{ deleted_at, purge_at }` | 5 |
-| `conflict` | 409 | no | Stale base version; slug taken or aliased; asset still referenced; review server owned by another session; removing a space's last admin; handle taken at sign-up; folder name taken; a handoff in the wrong state, reserved, held by someone else, already open, or on a resolved thread; an access request for access the caller already has, or deciding one that is already decided | `{ reason: "stale_base" \| "slug_taken" \| "slug_aliased" \| "referenced" \| "owned" \| "last_admin" \| "handle_taken" \| "folder_name_taken" \| "handoff_open" \| "handoff_state" \| "handoff_reserved" \| "handoff_claimed_elsewhere" \| "thread_resolved" \| "already_has_access" \| "access_request_decided", … }` | 6 |
+| `conflict` | 409 | no | Stale base version; slug taken or aliased; asset still referenced; review server owned by another session; removing a space's last admin; handle taken at sign-up; folder name taken; a handoff in the wrong state, reserved, held by someone else, already open, or on a resolved thread; an access request for access the caller already has, or deciding one that is already decided; proposing from a page with no readable source, a second open proposal, a proposal that isn't open, a head that moved since it was reviewed, a merge that doesn't apply cleanly (D55) | `{ reason: "stale_base" \| "slug_taken" \| "slug_aliased" \| "referenced" \| "owned" \| "last_admin" \| "handle_taken" \| "folder_name_taken" \| "handoff_open" \| "handoff_state" \| "handoff_reserved" \| "handoff_claimed_elsewhere" \| "thread_resolved" \| "already_has_access" \| "access_request_decided" \| "fork_source_unavailable" \| "proposal_open" \| "proposal_state" \| "stale_head" \| "merge_conflict", … }` | 6 |
 | `payload_too_large` | 413 | no | Body, upload or bundle over the limit (D18), or an upload over the space's quota | `{ limit, size }`; quota: `{ reason: "quota" \| "pending", limit, used, size }` | 2 |
 | `idempotency_key_reused` | 422 | no | Same `Idempotency-Key`, different request | `{ key }` | 2 |
 | `rate_limited` | 429 | yes | Over a rate limit; `Retry-After` header set | `{ retry_after_ms }` | 7 |
@@ -70,6 +70,13 @@ Unexpected server errors are always `internal` with a generic message; stack tra
 | `thread_resolved` | — | `awiki comment --reopen <cm_>` |
 | `already_has_access` | `level: "read" \| "edit" \| "manage"` (only callers who can read the page get this) | `awiki open <page>` |
 | `access_request_decided` | `request: { id, state }` | `awiki access pending` |
+| `fork_source_unavailable` | — (the same answer whether the page isn't a fork, or its source was deleted, purged or can't be read by the caller, D55) | `awiki get <page>` |
+| `proposal_open` | `proposal: { id, state }` (the fork's open proposal) | `awiki proposal update <mp_> --head <N>` |
+| `proposal_state` | `proposal: { id, state, result? }` (it is no longer open; `result` when accepted). Also the answer of `compare` and `content` once it is closed (accepted included), and of the head's assets once it is rejected or withdrawn: its head is no longer served (`ProposalNotShown` in the spec) | `awiki proposal show <mp_>` |
+| `stale_head` | `proposal: { id, state }`, `head: VersionRef` (the head now) | `awiki proposal show <mp_> --compare` |
+| `merge_conflict` | `proposal: { id, state }`, `conflicts` (a count, never text), `live: VersionRef`, `field?: "body" \| "title" \| "kind"` | `awiki proposal pull <mp_> --merged --out <file>`, `awiki proposal accept <mp_> --head <v> --base <v> --file <file>` |
+
+Accepting a proposal on a target that moved since `compare` is `stale_base`, as for a publish (§7.4). Example bodies for `stale_head` and `merge_conflict` are in `api/openapi.yaml` (`acceptMergeProposal`).
 
 ## 3. CLI exit codes
 

@@ -40,7 +40,7 @@ for (const engine of ENGINES) {
       const db = t.db();
       const owner = (await makeUser(db, t.clock)).user;
       const other = (await makeUser(db, t.clock)).user;
-      const { page, version, linker } = await seedPage(db, t.clock, owner.id, other.id);
+      const { page, version, linker, fork } = await seedPage(db, t.clock, owner.id, other.id);
       await softDelete(db, t.clock, page.id);
       const blobs = await blobCount(db);
       const before = await rowsOf(db, page.id, version.id);
@@ -66,6 +66,12 @@ for (const engine of ENGINES) {
       expect(await count(db, "page_readers", "page_id", linker.id)).toBe(1);
       expect(await count(db, "page_reads", "page_id", linker.id)).toBe(1);
       expect(await count(db, "page_readers", "user_id", other.id)).toBe(1);
+      // Its fork stays, as a plain page with its own versions (D55), and so does
+      // the linker it was forked from. Only rows naming the purged page went.
+      expect(await count(db, "pages", "id", fork.id)).toBe(1);
+      expect(await count(db, "versions", "page_id", fork.id)).toBe(1);
+      expect(await count(db, "page_forks", "page_id", fork.id)).toBe(0);
+      expect(await count(db, "merge_proposals", "fork_page_id", fork.id)).toBe(0);
     });
 
     it("covers every table that names a page", async () => {

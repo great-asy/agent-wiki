@@ -152,3 +152,19 @@ Each row is a `Denial` from `core/permissions.ts`.
 A member who hits a page they can't read can request `read` or `edit` with a message. Managers get a notification (§15.4) and decide in the browser or with `awiki access decide <ar_> --approve`. Approval creates a grant. At most one pending request per (page, requester). The request is answered the same way whether or not the page exists or is readable, and the requester is never told of a rejection; see D38 for this and for share links (one-time redeemable grants, §12.5).
 
 In the browser: the not-found page posts to `/p/:id/request-access` (a plain form, no script) and returns to the same address, which opens the page once someone approves. Managers decide in the share menu (§8.2). A share link opens `/share`, which reads the secret from the fragment, asks signed-out visitors to sign in (keeping the secret in the tab's session storage, since `/login` can't carry a fragment) and redeems on a click, so a one-time link isn't spent on the wrong account.
+
+## 12.11 Forks and merge proposals (v0.7)
+
+D55; the predicates are `core/permissions-forks.ts`, built only from those of §12.4. *S* is the source (a proposal's target), *F* the fork.
+
+| Action | Who | Token scopes | Refused |
+| --- | --- | --- | --- |
+| Fork S into a space (`forkDenial`) | `canRead(S)` and `canCreateIn(space)` | `read`, `write` | as a read of S (§12.9); `403 need: write` for the space |
+| See `forked_from` on F (`canSeeForkSource`) | `canRead(S)` now | `read` | shown as `null`, the same as for a page that isn't a fork |
+| Propose a version of F (`proposeDenial`) | `canManage(F, "share")` and `canRead(S)` | `read`, `share` | as a manage of F; S unreadable, deleted, purged or no S → `409 fork_source_unavailable` |
+| See a proposal, its comparison, head content and head assets, its events and notifications (`proposalViewDenial`) | editors of S (edit or manage, so also every member on an internal or public S with `link_edit`, and deployment admins); managers of F who can read S | `read` | `404` (also while S is deleted; a deleted F ends only F's side's view). `compare` and `content` only while open; accepted: head assets only as far as the result version shows them; rejected or withdrawn: metadata only. Otherwise `409 proposal_state` |
+| Move the head (`proposalUpdateDenial`) | sees it, and `canManage(F, "share")` now | `read`, `share` | `404` if unseen; `403 need: manage` |
+| Withdraw (`proposalWithdrawDenial`) | `canManage(F, "share")` now, **with or without** `canRead(S)` | `read`, `share` | Never `404`: **everyone who doesn't see it gets `204`**, the same for an unknown id and for every state, and it is withdrawn only if open and they manage F (`withdrawOutcome`). Those who see it: `403 need: manage` to a reviewer, `409 proposal_state` if closed |
+| Accept, reject (`proposalDecideDenial`) | sees it, and `canEdit(S)` | `read`, `write` | `404` if unseen; `403 need: edit` |
+
+None of these, and nothing that follows from them, gives access: no grant, share link, membership or visibility change on S or F. Readers of S who can't edit it see no proposals; readers of F who can't read S see no source. A reviewer of S sees exactly one pinned version of F through the proposal, and the assets that version shows, never F's address, other versions, other assets, comments or readers. An unlocked password makes a reader of S, never a reviewer. An admin's view of a proposal is a read and isn't audited; an admin's accept or reject on someone else's page is (§16.6).

@@ -39,6 +39,11 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
     spaceId: (await personalSpace(db, ownerId)) as string,
     ownerId,
   });
+  // Forks (D55): the page is a fork of the linker, and has a fork of its own.
+  const fork = await makePage(db, clock, {
+    spaceId: (await personalSpace(db, otherId)) as string,
+    ownerId: otherId,
+  });
   await transaction(
     db,
     async (ctx: Ctx) => {
@@ -285,10 +290,71 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
           { page_id: linker.page.id, day, readers: 1 },
         ])
         .execute();
+      await q
+        .insertInto("page_forks")
+        .values([
+          {
+            page_id: page.id,
+            source_page_id: linker.page.id,
+            source_version_id: linker.version.id,
+            created_by: ownerId,
+            created_at: now,
+          },
+          {
+            page_id: fork.page.id,
+            source_page_id: page.id,
+            source_version_id: version.id,
+            created_by: otherId,
+            created_at: now,
+          },
+        ])
+        .execute();
+      const proposal = (over: {
+        fork_page_id: string;
+        target_page_id: string;
+        head_version_id: string;
+        proposed_by: string;
+        accepted?: { by: string; result: string };
+      }) => ({
+        id: newId("merge_proposal"),
+        fork_page_id: over.fork_page_id,
+        target_page_id: over.target_page_id,
+        head_version_id: over.head_version_id,
+        state: over.accepted ? ("accepted" as const) : ("open" as const),
+        note: null,
+        proposed_by: over.proposed_by,
+        token_id: null,
+        closed_by: over.accepted?.by ?? null,
+        closed_note: null,
+        closed_at: over.accepted ? now : null,
+        result_version_id: over.accepted?.result ?? null,
+        created_at: now,
+        updated_at: now,
+      });
+      await q
+        .insertInto("merge_proposals")
+        .values([
+          // The page proposed its v1 to the linker, which took it (as its v1, for the test).
+          proposal({
+            fork_page_id: page.id,
+            target_page_id: linker.page.id,
+            head_version_id: version.id,
+            proposed_by: ownerId,
+            accepted: { by: ownerId, result: linker.version.id },
+          }),
+          // Its own fork proposes back to it.
+          proposal({
+            fork_page_id: fork.page.id,
+            target_page_id: page.id,
+            head_version_id: fork.version.id,
+            proposed_by: otherId,
+          }),
+        ])
+        .execute();
     },
     clock,
   );
-  return { page, version, linker: linker.page };
+  return { page, version, linker: linker.page, fork: fork.page };
 }
 
 export async function personalSpace(db: Db, userId: string): Promise<string | undefined> {
@@ -325,6 +391,10 @@ export async function rowsOf(db: Db, pageId: string, versionId: string) {
     page_links: await count(db, "page_links", "page_id", pageId),
     page_readers: await count(db, "page_readers", "page_id", pageId),
     page_reads: await count(db, "page_reads", "page_id", pageId),
+    page_forks: await count(db, "page_forks", "page_id", pageId),
+    page_forks_as_source: await count(db, "page_forks", "source_page_id", pageId),
+    merge_proposals_from: await count(db, "merge_proposals", "fork_page_id", pageId),
+    merge_proposals_to: await count(db, "merge_proposals", "target_page_id", pageId),
   };
 }
 

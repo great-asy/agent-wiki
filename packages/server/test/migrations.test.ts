@@ -57,6 +57,12 @@ const SEED = [
   `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, base_version_id, created_at) VALUES ('v_v2v2v2v2v2v2', 'pg_page00000000', 2, 'html', 'Q4', '${"a".repeat(64)}', 5, 'usr_alice0000000', 'v_v1v1v1v1v1v1', ${T})`,
   `INSERT INTO users (id, handle, display_name, role, created_at) VALUES ('usr_olivia', 'olivia', 'Olivia', 'member', ${T})`,
   `INSERT INTO oidc_identities (issuer, subject, user_id, created_at) VALUES ('https://id.example', 'one', 'usr_olivia', ${T})`,
+  // D55: pg_other is a fork of pg_page at v1, with one open and one accepted proposal back.
+  // pg_third is a page that is nobody's source.
+  `INSERT INTO pages (id, space_id, slug, title, kind, owner_id, visibility, created_at, updated_at) VALUES ('pg_third0000000', 'sp_alice00000000', 'third', 'Third', 'html', 'usr_alice0000000', 'private', ${T}, ${T})`,
+  `INSERT INTO page_forks (page_id, source_page_id, source_version_id, created_by, created_at) VALUES ('pg_other0000000', 'pg_page00000000', 'v_v1v1v1v1v1v1', 'usr_alice0000000', ${T})`,
+  `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, created_at, updated_at) VALUES ('mp_open0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'open', 'usr_alice0000000', ${T}, ${T})`,
+  `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, result_version_id, created_at, updated_at) VALUES ('mp_done0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'accepted', 'usr_alice0000000', 'usr_alice0000000', ${T}, 'v_v2v2v2v2v2v2', ${T}, ${T})`,
   // An approved, unconsumed CLI login.
   `INSERT INTO cli_logins (poll_hash, code, requested_scopes, user_id, scopes, created_at, expires_at, approved_at) VALUES ('${"c".repeat(64)}', 'ABCD-EFGH', '["read","write"]', 'usr_alice0000000', '["read"]', ${T}, ${T + 600_000}, ${T})`,
 ];
@@ -78,6 +84,24 @@ const REJECTED: Record<string, string> = {
   "daily reads on a negative day (D54)": `INSERT INTO page_reads (page_id, day, readers) VALUES ('pg_page00000000', -1, 1)`,
   "daily reads with no reader (D54)": `INSERT INTO page_reads (page_id, day, readers) VALUES ('pg_page00000000', ${TDAY}, 0)`,
   "daily reads for a missing page (D54)": `INSERT INTO page_reads (page_id, day, readers) VALUES ('pg_nopage0000000', ${TDAY}, 1)`,
+  "page forked from itself (D55)": `INSERT INTO page_forks (page_id, source_page_id, source_version_id, created_by, created_at) VALUES ('pg_page00000000', 'pg_page00000000', 'v_v1v1v1v1v1v1', 'usr_alice0000000', ${T})`,
+  "fork base that isn't a version of the source (D55)": `INSERT INTO page_forks (page_id, source_page_id, source_version_id, created_by, created_at) VALUES ('pg_page00000000', 'pg_other0000000', 'v_v1v1v1v1v1v1', 'usr_alice0000000', ${T})`,
+  "fork of a missing page (D55)": `INSERT INTO page_forks (page_id, source_page_id, source_version_id, created_by, created_at) VALUES ('pg_page00000000', 'pg_nopage0000000', 'v_v1v1v1v1v1v1', 'usr_alice0000000', ${T})`,
+  "a second source for one fork (D55)": `INSERT INTO page_forks (page_id, source_page_id, source_version_id, created_by, created_at) VALUES ('pg_other0000000', 'pg_page00000000', 'v_v2v2v2v2v2v2', 'usr_alice0000000', ${T})`,
+  "proposal head that isn't a version of the fork (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, created_at, updated_at) VALUES ('mp_badhead00000', 'pg_other0000000', 'pg_page00000000', 'v_v1v1v1v1v1v1', 'rejected', 'usr_alice0000000', 'usr_alice0000000', ${T}, ${T}, ${T})`,
+  "a second open proposal from one fork (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, created_at, updated_at) VALUES ('mp_open0000001', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'open', 'usr_alice0000000', ${T}, ${T})`,
+  "proposal from a page to itself (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, created_at, updated_at) VALUES ('mp_self00000000', 'pg_page00000000', 'pg_page00000000', 'v_v1v1v1v1v1v1', 'open', 'usr_alice0000000', ${T}, ${T})`,
+  "unknown proposal state (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, created_at, updated_at) VALUES ('mp_state0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'merged', 'usr_alice0000000', 'usr_alice0000000', ${T}, ${T}, ${T})`,
+  "accepted proposal without a result (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, created_at, updated_at) VALUES ('mp_nores0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'accepted', 'usr_alice0000000', 'usr_alice0000000', ${T}, ${T}, ${T})`,
+  "proposal result that isn't a version of the target (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, result_version_id, created_at, updated_at) VALUES ('mp_badres000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'accepted', 'usr_alice0000000', 'usr_alice0000000', ${T}, 'v_o1o1o1o1o1o1', ${T}, ${T})`,
+  "rejected proposal with a result (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, result_version_id, created_at, updated_at) VALUES ('mp_rejres000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'rejected', 'usr_alice0000000', 'usr_alice0000000', ${T}, 'v_v2v2v2v2v2v2', ${T}, ${T})`,
+  "closed proposal without a time (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, created_at, updated_at) VALUES ('mp_notime000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'withdrawn', 'usr_alice0000000', 'usr_alice0000000', ${T}, ${T})`,
+  "closed proposal without who closed it (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_at, created_at, updated_at) VALUES ('mp_nobody000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'withdrawn', 'usr_alice0000000', ${T}, ${T}, ${T})`,
+  "proposal updated before it was made (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, created_at, updated_at) VALUES ('mp_early0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'rejected', 'usr_alice0000000', 'usr_alice0000000', ${T}, ${T}, ${T - 1})`,
+  // pg_page isn't a fork (no page_forks row names it), so it can't propose to anything.
+  "proposal from a page that isn't a fork (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, created_at, updated_at) VALUES ('mp_nofork000000', 'pg_page00000000', 'pg_other0000000', 'v_v1v1v1v1v1v1', 'open', 'usr_alice0000000', ${T}, ${T})`,
+  // pg_other is a fork of pg_page, not of pg_third: a proposal goes to the fork's own source only.
+  "proposal to a page that isn't the fork's source (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, created_at, updated_at) VALUES ('mp_elsewhere000', 'pg_other0000000', 'pg_third0000000', 'v_o1o1o1o1o1o1', 'rejected', 'usr_alice0000000', 'usr_alice0000000', ${T}, ${T}, ${T})`,
   "version number reused (I1)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_dupdupdupdup', 'pg_page00000000', 1, 'html', 'Q4', '${"a".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "version body not in blobs (I3)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_noblobnoblob', 'pg_page00000000', 2, 'html', 'Q4', '${"b".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "password page without hash (I4)": `INSERT INTO pages (id, space_id, slug, title, kind, owner_id, visibility, created_at, updated_at) VALUES ('pg_pw0000000000', 'sp_alice00000000', 'pw', 'Pw', 'html', 'usr_alice0000000', 'password', ${T}, ${T})`,
@@ -109,6 +133,9 @@ const FK_INDEXES: Record<string, [table: string, column: string]> = {
   search_pages_version: ["search_pages", "version_id"],
   page_vectors_version: ["page_vectors", "version_id"],
   version_assets_asset: ["version_assets", "asset_id"],
+  page_forks_source_version: ["page_forks", "source_version_id"],
+  merge_proposals_head: ["merge_proposals", "head_version_id"],
+  merge_proposals_result: ["merge_proposals", "result_version_id"],
 };
 
 /** table → sorted "column" or "column NOT NULL" entries. */
