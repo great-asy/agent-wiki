@@ -5,7 +5,12 @@
  * the CLI (`--translation <file>`). Reference implementation of D57.
  */
 import type { PageKind } from "./rendition/types.js";
-import { normalizeSegmentText, type Segment, translationSegments } from "./translation-segments.js";
+import {
+  normalizeSegmentText,
+  type Segment,
+  stripContinuation,
+  translationSegments,
+} from "./translation-segments.js";
 
 /**
  * The body with each segment that has a text replaced by it (later segments
@@ -35,11 +40,7 @@ export function composeSegments(
 
 /** A segment as a translator writes it: the span, without Markdown continuation prefixes. */
 export function segmentSource(body: string, s: Segment): string {
-  const span = body.slice(s.start, s.end);
-  if (!s.indent) return span;
-  const quote = s.indent.trim();
-  const lead = quote ? `[ \\t]{0,3}${quote}[ \\t]?` : `[ \\t]{0,${s.indent.length}}`;
-  return span.replace(new RegExp(`(\\r?\\n)${lead}`, "g"), "$1");
+  return stripContinuation(body.slice(s.start, s.end), s.indent);
 }
 
 export type SplitResult =

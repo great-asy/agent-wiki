@@ -65,11 +65,27 @@ export function normalizeSegmentText(s: string): string {
   return s.replace(WIDE_BREAK, "").replace(/\s+/g, " ").trim();
 }
 
+/**
+ * A span without its Markdown continuation prefixes (`> ` on a quote's later
+ * lines, a list item's content indent): what a translator writes and what
+ * freshness compares, so reflowing CJK text inside a quote changes nothing.
+ */
+export function stripContinuation(span: string, indent: string): string {
+  if (!indent) return span;
+  const quote = indent.trim();
+  const lead = quote ? `[ \\t]{0,3}${quote}[ \\t]?` : `[ \\t]{0,${indent.length}}`;
+  return span.replace(new RegExp(`(\\r?\\n)${lead}`, "g"), "$1");
+}
+
 /** The paragraphs of a body, in document order. `app` has none (its body is a manifest). */
 export function translationSegments(kind: PageKind, body: string): Segment[] {
   if (kind === "app") return [];
   const raw = kind === "md" ? markdownSegments(body) : htmlSegments(body);
   return raw
     .sort((a, b) => a.start - b.start)
-    .map((s, index) => ({ ...s, index, text: normalizeSegmentText(body.slice(s.start, s.end)) }));
+    .map((s, index) => ({
+      ...s,
+      index,
+      text: normalizeSegmentText(stripContinuation(body.slice(s.start, s.end), s.indent)),
+    }));
 }

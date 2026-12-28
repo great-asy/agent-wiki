@@ -20,6 +20,12 @@ CREATE TABLE search_chunks_0026 (
 );
 INSERT INTO search_chunks_0026 (id, page_id, version_id, ordinal, heading, text, terms, lang)
   SELECT id, page_id, version_id, ordinal, heading, text, terms, lang FROM search_chunks;
+-- The copy only raised the counter to the highest id left; carry the old one
+-- over, so an id freed by a delete before 0026 is not handed out again (as on
+-- Postgres). RENAME below renames this row with the table.
+DELETE FROM sqlite_sequence WHERE name = 'search_chunks_0026';
+INSERT INTO sqlite_sequence (name, seq)
+  SELECT 'search_chunks_0026', seq FROM sqlite_sequence WHERE name = 'search_chunks';
 DROP TABLE search_chunks;
 ALTER TABLE search_chunks_0026 RENAME TO search_chunks;
 

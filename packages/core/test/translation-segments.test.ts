@@ -262,6 +262,67 @@ describe("Markdown segments", () => {
     expect(spans("md", body)).toEqual(want);
   });
 
+  // Fence info strings and link definitions (review of #223, round 3), against CommonMark.
+  it.each<[string, string, [string, string][]]>([
+    [
+      "a backtick run with a backtick after it is inline code",
+      "```npm i```\n",
+      [["text", "```npm i```"]],
+    ],
+    [
+      "so it doesn't swallow what follows",
+      "```a`\n\nText\n",
+      [
+        ["text", "```a`"],
+        ["text", "Text"],
+      ],
+    ],
+    ["a longer run with a backtick in its info string", "````js `x`\n", [["text", "````js `x`"]]],
+    [
+      "an info string without backticks still opens a fence",
+      "```js title\nx\n```\n",
+      [["verbatim", "```js title\nx\n```"]],
+    ],
+    [
+      "a tilde fence may have backticks in its info string",
+      "~~~ `x`\ncode\n~~~\n",
+      [["verbatim", "~~~ `x`\ncode\n~~~"]],
+    ],
+    [
+      "a backtick line inside a list item isn't a fence",
+      "- ```x```\n- next\n",
+      [
+        ["text", "```x```"],
+        ["text", "next"],
+      ],
+    ],
+    [
+      "a label, a colon and words is a paragraph",
+      "[Note]: some words\n",
+      [["text", "[Note]: some words"]],
+    ],
+    [
+      "a definition with a title in each quoting style",
+      "[a]: /u \"T\"\n[b]: /u 'T'\n[c]: <a b> (T)\n",
+      [
+        ["verbatim", '[a]: /u "T"'],
+        ["verbatim", "[b]: /u 'T'"],
+        ["verbatim", "[c]: <a b> (T)"],
+      ],
+    ],
+    [
+      "a title on the next line belongs to the definition",
+      '[a]: /u\n  "Title"\n\nText\n',
+      [
+        ["verbatim", '[a]: /u\n  "Title"'],
+        ["text", "Text"],
+      ],
+    ],
+    ["text after a title: a paragraph", '[a]: /u "T" more\n', [["text", '[a]: /u "T" more']]],
+  ])("%s", (_name, body, want) => {
+    expect(spans("md", body)).toEqual(want);
+  });
+
   it("gives continuation prefixes and marks headings single-line", () => {
     const [item, heading, quote] = translationSegments("md", "- a\n  b\n\n# H\n\n> q\n");
     expect(item?.indent).toBe("  ");
@@ -401,6 +462,14 @@ describe("normalized text", () => {
     const b = translationSegments("md", "这是一个很长的中文\n段落。\n")[0]?.text;
     expect(a).toBe("这是一个很长的中文段落。");
     expect(b).toBe(a);
+  });
+
+  it("nor does reflowing one inside a quote: the `> ` prefixes aren't compared", () => {
+    const a = translationSegments("md", "> 这是一个很长的\n> 中文段落。\n")[0]?.text;
+    const b = translationSegments("md", "> 这是一个很长的中文\n> 段落。\n")[0]?.text;
+    expect(a).toBe("这是一个很长的中文段落。");
+    expect(b).toBe(a);
+    expect(translationSegments("md", "> one\n> two\n")[0]?.text).toBe("one two");
   });
 
   it("collapses whitespace, line breaks and no-break spaces, and trims", () => {

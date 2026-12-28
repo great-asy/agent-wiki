@@ -240,6 +240,11 @@ describe("migrations on SQLite", () => {
     old.exec(
       "INSERT INTO search_chunks (page_id, version_id, ordinal, text, terms) VALUES ('pg_page00000000', 'v_v1v1v1v1v1v1', 5, 'Latency', 'latency')",
     );
+    // A gap at the top: id 2 was handed out and deleted before 0026.
+    old.exec(
+      "INSERT INTO search_chunks (page_id, version_id, ordinal, text, terms) VALUES ('pg_page00000000', 'v_v1v1v1v1v1v1', 6, 'Gone', 'gone')",
+    );
+    old.exec("DELETE FROM search_chunks WHERE id = 2");
     for (const f of files.filter((f) => f >= "0026")) old.exec(readFileSync(join(DIR, f), "utf8"));
     const match = (q: string) =>
       (
@@ -251,15 +256,20 @@ describe("migrations on SQLite", () => {
       { id: 1, ordinal: 5, lang: null },
     ]);
     expect(match("latency")).toEqual([1]);
-    // The triggers are back: a translated chunk at the same ordinal is indexed, a delete unindexes.
+    expect(match("gone")).toEqual([]);
+    // The triggers are back: a translated chunk at the same ordinal is indexed, a delete
+    // unindexes. The AUTOINCREMENT counter carried over: the freed id 2 isn't reused.
     insert("zh-CN", 5, "yan chi");
-    expect(match("chi")).toEqual([2]);
+    expect(match("chi")).toEqual([3]);
     old.exec("DELETE FROM search_chunks WHERE id = 1");
     expect(match("latency")).toEqual([]);
     expect(() => insert("zh-CN", 5, "again")).toThrow();
-    // AUTOINCREMENT carried on: ids are never reused.
     insert(null, 5, "fresh");
-    expect(match("fresh")).toEqual([3]);
+    expect(match("fresh")).toEqual([4]);
+    expect(old.prepare("SELECT name, seq FROM sqlite_sequence").all()).toContainEqual({
+      name: "search_chunks",
+      seq: 4,
+    });
     old.close();
   });
 

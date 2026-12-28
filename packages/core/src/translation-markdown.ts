@@ -34,7 +34,8 @@ function linesOf(body: string): Line[] {
 }
 
 const BLANK = /^\s*$/;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+/** A backtick fence's info string has no backtick (CommonMark §4.5): "```npm i```" is a paragraph. */
+const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
 const BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const ATX = /^ {0,3}#{1,6}(?:[ \t]+|$)/;
@@ -43,8 +44,17 @@ const LIST = /^( *)([-+*]|\d{1,9}[.)])(?:[ \t]+|$)/;
 const QUOTE = /^ {0,3}> ?/;
 const TABLE = /^\s*\|/;
 const INDENTED = /^(?: {4}|\t)/;
-/** `[label]: destination`: invisible in the page, kept as it is. */
-const LINK_DEF = /^ {0,3}\[(?:[^\]\\]|\\.)+\]:[ \t]*\S/;
+const TITLE = `(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|\\((?:[^()\\\\]|\\\\.)*\\))`;
+/**
+ * `[label]: destination "title"` (CommonMark §4.7): invisible in the page, kept
+ * as it is. One destination, then at most a quoted title, then nothing: so
+ * `[Note]: some words` is a paragraph. A title alone on the next line belongs
+ * to it; a title spanning lines doesn't match, and the definition stays text.
+ */
+const LINK_DEF = new RegExp(
+  `^ {0,3}\\[(?:[^\\]\\\\]|\\\\.)+\\]:[ \\t]*(?:<[^<>\\n]*>|[^\\s<]\\S*)(?:[ \\t]+(${TITLE}))?[ \\t]*$`,
+);
+const TITLE_LINE = new RegExp(`^[ \\t]*${TITLE}[ \\t]*$`);
 
 const HTML_BLOCK_TAGS =
   "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|" +
@@ -198,8 +208,12 @@ export function markdownSegments(body: string): RawSegment[] {
       continue;
     }
     // 3. Link reference definitions.
-    if (!open && LINK_DEF.test(inner)) {
-      verbatim(i, i);
+    const def = open ? null : LINK_DEF.exec(inner);
+    if (def) {
+      const next = !def[1] && i + 1 < lines.length ? inside(i + 1, c) : null;
+      const last = next !== null && TITLE_LINE.test(next) ? i + 1 : i;
+      verbatim(i, last);
+      i = last;
       continue;
     }
     // 4. Raw HTML blocks.
