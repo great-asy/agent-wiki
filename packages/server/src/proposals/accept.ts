@@ -4,14 +4,16 @@
  * silently (hard rule 4): the head the caller reviewed and the target version
  * they merged with must both still be current, and there is no `force`.
  *
- * This change publishes the server's merge only (`unchanged`, `fast_forward`,
- * `clean`); a `conflict` is `409 merge_conflict` with a count. Publishing a
- * reviewer's own resolution (`content`) is the three-way merge work of #234.
+ * Without `content` the server's merge is published (`unchanged`,
+ * `fast_forward`, `clean`); a `conflict` is `409 merge_conflict` with a count.
+ * With `content` (the reviewer's resolution) that body is published as it is;
+ * the title and kind still merge as one-line fields. Tools to resolve a
+ * conflict are #234.
  */
 import { AwikiError, assetRefs, proposalDecideDenial, type VersionRef } from "@awiki/core";
-import type { BlobStore } from "../blobs/index.js";
+import { type BlobStore, sha256Hex } from "../blobs/index.js";
 import type { PagesTable, VersionsTable } from "../db/schema.js";
-import type { Writer } from "../publish.js";
+import type { StoredBody, Writer } from "../publish.js";
 import { storeBody } from "../publish.js";
 import { linkAssets } from "../store/assets.js";
 import { recordBlob } from "../store/blobs.js";
@@ -21,12 +23,14 @@ import { getPage, loadPageAccess } from "../store/pages.js";
 import { appendVersion, getVersion, type Provenance } from "../store/versions.js";
 import { assertMergeable, proposalDenialError, staleHead } from "./errors.js";
 import { type LoadedProposal, loadProposal, stateConflict, versionAssetIds } from "./load.js";
-import { mergeNow, mergeSides } from "./merge.js";
+import { type MergeSides, mergeNow, mergeSides } from "./merge.js";
 import { proposalEvent } from "./write.js";
 
 export interface AcceptInput {
   head: string;
   baseVersion: string;
+  /** The caller's resolved body, published as it is (D55). */
+  content?: string;
   title?: string;
   note?: string;
   closedNote?: string;
@@ -45,26 +49,32 @@ const ref = (v: VersionRef & { id: string; number: number }) => ({ id: v.id, num
 
 function mergeConflict(
   id: string,
-  live: VersionsTable,
+  sides: MergeSides,
   conflicts: number,
   field: "body" | "title" | "kind",
-  ext: string,
 ): AwikiError {
+  const { live, head } = sides;
   const what =
     field === "body"
       ? `${conflicts} conflict${conflicts === 1 ? "" : "s"}`
       : field === "title"
         ? "the title changed on both sides"
         : "the kind changed on both sides";
+  const file = `merged.${live.kind === "md" ? "md" : "html"}`;
+  const accept = `awiki proposal accept ${id} --head ${head.id} --base ${live.id}`;
   return new AwikiError("conflict", `${id} doesn't merge cleanly into v${live.number}: ${what}.`, {
     hint:
       field === "title"
         ? "Accept again with the title you want (`--title`)."
-        : "Pull the merge with conflict markers to see what conflicts; ask the fork's managers to merge the target's changes into a new head, then compare again.",
+        : field === "body"
+          ? "Pull the merge, resolve the conflicts, then accept with the resolved file."
+          : "Pull the merge with conflict markers to see what conflicts; ask the fork's managers to merge the target's changes into a new head, then compare again.",
     next:
       field === "title"
-        ? [`awiki proposal accept ${id} --head <v> --base ${live.id} --title <title>`]
-        : [`awiki proposal pull ${id} --merged --out merged.${ext}`],
+        ? [`${accept} --title <title>`]
+        : field === "body"
+          ? [`awiki proposal pull ${id} --merged --out ${file}`, `${accept} --file ${file}`]
+          : [`awiki proposal pull ${id} --merged --out ${file}`],
     details: {
       reason: "merge_conflict",
       proposal: { id, state: "open" },
@@ -95,46 +105,110 @@ async function staleBase(ctx: Ctx, id: string, page: PagesTable, given: string) 
   );
 }
 
-/** `POST /merge-proposals/:id/accept`. Run in a transaction. */
+/** The proposal, if `w` may decide it and the head and live version are the ones given. */
+async function decidable(
+  ctx: Ctx,
+  w: Writer,
+  id: string,
+  input: AcceptInput,
+  lock: boolean,
+): Promise<LoadedProposal> {
+  const loaded = await loadProposal(ctx, w.actor, id, { lock });
+  if (!loaded) throw proposalDenialError(id, { code: "not_found" });
+  const denial = proposalDecideDenial(w.actor, loaded.target.access, loaded.fork?.access ?? null);
+  if (denial) throw proposalDenialError(id, denial);
+  const { row, target } = loaded;
+  if (row.state !== "open") throw await stateConflict(ctx, row);
+  if (row.head_version_id !== input.head) throw await staleHead(ctx, row);
+  if (target.page.live_version_id !== input.baseVersion)
+    throw await staleBase(ctx, id, target.page, input.baseVersion);
+  return loaded;
+}
+
+/** What accepting would publish: the body, title and kind, or that nothing changes. */
+interface Plan {
+  sides: MergeSides;
+  text: string;
+  title: string;
+  kind: VersionsTable["kind"];
+  unchanged: boolean;
+}
+
+async function plan(
+  ctx: Ctx,
+  blobs: BlobStore,
+  loaded: LoadedProposal,
+  input: AcceptInput,
+): Promise<Plan> {
+  const id = loaded.row.id;
+  const sides = await mergeSides(ctx, loaded);
+  assertMergeable(sides.head);
+  assertMergeable(sides.live, "base_version");
+  const outcome = await mergeNow(blobs, sides, id);
+  // With `content` the caller has resolved the body; the body's conflicts are settled.
+  if (input.content === undefined && outcome.conflicts.length > 0)
+    throw mergeConflict(id, sides, outcome.conflicts.length, "body");
+  if (outcome.kind.conflict) throw mergeConflict(id, sides, 0, "kind");
+  if (outcome.title.conflict && input.title === undefined)
+    throw mergeConflict(id, sides, 0, "title");
+  const text = input.content ?? outcome.text;
+  const title = input.title ?? outcome.title.merged ?? sides.live.title;
+  const kind = outcome.kind.merged ?? sides.live.kind;
+  const unchanged =
+    text === outcome.texts.live && title === sides.live.title && kind === sides.live.kind;
+  return { sides, text, title, kind, unchanged };
+}
+
+/**
+ * Before the transaction, as a publish runs `storeBody` before its own: the
+ * body accepting will publish, stored. `content` is stored as given (`413`
+ * over the limit, as for a publish). Without it, a read-only pass makes the
+ * merge the transaction will make and stores that; whatever this pass would
+ * refuse is left to the transaction to answer, so it answers nothing itself.
+ * Null when there is nothing to store first.
+ */
+export async function prepareAccept(
+  ctx: Ctx,
+  blobs: BlobStore,
+  w: Writer,
+  id: string,
+  input: AcceptInput,
+): Promise<StoredBody | null> {
+  if (input.content !== undefined) return storeBody(blobs, input.content);
+  try {
+    const p = await plan(ctx, blobs, await decidable(ctx, w, id, input, false), input);
+    return p.unchanged ? null : await storeBody(blobs, p.text);
+  } catch (err) {
+    if (err instanceof AwikiError) return null;
+    throw err;
+  }
+}
+
+/** `POST /merge-proposals/:id/accept`. Run in a transaction, after `prepareAccept`. */
 export async function acceptProposal(
   ctx: Ctx,
   blobs: BlobStore,
   w: Writer,
   id: string,
   input: AcceptInput,
+  stored: StoredBody | null,
 ): Promise<AcceptOutcome> {
-  const loaded = await loadProposal(ctx, w.actor, id, { lock: true });
-  if (!loaded) throw proposalDenialError(id, { code: "not_found" });
-  const denial = proposalDecideDenial(w.actor, loaded.target.access, loaded.fork?.access ?? null);
-  if (denial) throw proposalDenialError(id, denial);
+  const loaded = await decidable(ctx, w, id, input, true);
   const { row, target } = loaded;
-  if (row.state !== "open") throw await stateConflict(ctx, row);
-  if (row.head_version_id !== input.head)
-    throw staleHead(row, (await getVersion(ctx, row.head_version_id)) as VersionsTable);
-  if (target.page.live_version_id !== input.baseVersion)
-    throw await staleBase(ctx, id, target.page, input.baseVersion);
-
-  const sides = await mergeSides(ctx, loaded);
-  assertMergeable(sides.head);
-  assertMergeable(sides.live, "base_version");
-  const outcome = await mergeNow(blobs, sides, id);
-  const ext = sides.live.kind === "md" ? "md" : "html";
-  if (!(outcome.conflicts.length === 0))
-    throw mergeConflict(id, sides.live, outcome.conflicts.length, "body", ext);
-  if (outcome.kind.conflict) throw mergeConflict(id, sides.live, 0, "kind", ext);
-  if (outcome.title.conflict && input.title === undefined)
-    throw mergeConflict(id, sides.live, 0, "title", ext);
-  const title = input.title ?? (outcome.title.merged as string);
-  const kind = outcome.kind.merged as VersionsTable["kind"];
+  const { sides, text, title, kind, unchanged } = await plan(ctx, blobs, loaded, input);
 
   let version: VersionsTable;
-  let unchanged = false;
   let missingAssets: string[] = [];
-  if (outcome.status === "unchanged" && title === sides.live.title) {
+  if (unchanged) {
     version = sides.live;
-    unchanged = true;
   } else {
-    const body = await storeBody(blobs, outcome.text);
+    // The merge is a function of the head and live version checked above, so
+    // what `prepareAccept` stored matches; storing here is only for a merge
+    // that pass couldn't make (the proposal changed in between).
+    const body =
+      stored && stored.sha256 === sha256Hex(new TextEncoder().encode(text))
+        ? stored
+        : await storeBody(blobs, text);
     await recordBlob(ctx, body.sha256, body.bytes.byteLength);
     version = await appendVersion(ctx, target.page, {
       kind,

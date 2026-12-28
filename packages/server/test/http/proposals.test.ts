@@ -5,7 +5,9 @@ import { FORKED, SOURCE, useProposals } from "./proposals-helpers.js";
 // Proposing a fork's version back to its source, comparing it, accepting and
 // rejecting it (#233, §7.10, D55). Permissions are proposals-access.test.ts,
 // assets proposals-assets.test.ts, events and notifications
-// proposals-events.test.ts.
+// proposals-events.test.ts and proposals-delivery.test.ts, accepting with
+// `content` proposals-accept.test.ts, the withdraw's statements
+// proposals-withdraw.test.ts.
 
 for (const engine of ENGINES) {
   describe(`merge proposals on ${engine.name}`, () => {
@@ -336,16 +338,14 @@ for (const engine of ENGINES) {
         field: "body",
       });
       expect(conflict.text).not.toContain("worse");
-      expect((await live(q.alice, q.target)).number).toBe(2);
+      const liveNow = await live(q.alice, q.target);
+      expect(liveNow.number).toBe(2);
+      // As in the spec's example: pull the merge, then accept the resolved file.
+      expect(conflict.json.error.next).toEqual([
+        `awiki proposal pull ${q.mp} --merged --out merged.html`,
+        `awiki proposal accept ${q.mp} --head ${q.head.id} --base ${liveNow.id} --file merged.html`,
+      ]);
       expect((await proposalRow(q.mp))?.state).toBe("open");
-      // A resolved body of the reviewer's own is the three-way merge work of #234.
-      const own = await accept(q.alice, q.mp, {
-        head: q.head.id,
-        base_version: (await live(q.alice, q.target)).id,
-        content: "<p>resolved</p>",
-      });
-      expect(own.status).toBe(400);
-      expect(own.json.error.details).toEqual({ field: "content", reason: "unsupported" });
     });
 
     it("merges the title as a one-line field", async () => {

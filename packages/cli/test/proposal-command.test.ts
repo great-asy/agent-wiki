@@ -188,6 +188,111 @@ describe("awiki proposal", () => {
     expect((await s.alice.r("proposal", "frobnicate", "--json")).code).toBe(2);
   });
 
+  it("resolves a conflict: pulls the merge, then accepts the resolved file with --file", async () => {
+    const s = await forked();
+    const made = (await s.bob.j("proposal", "create", s.fork)).proposal;
+    const id = made.id as string;
+    await writeFile(s.file, "# Plan\n\none\n\ntwo, worse\n\nthree\n");
+    await s.alice.j("publish", s.file);
+    const conflict = await s.alice.r(
+      "proposal",
+      "accept",
+      id,
+      "--head",
+      "2",
+      "--base",
+      "2",
+      "--json",
+    );
+    expect(conflict.code).toBe(6);
+    const err = JSON.parse(conflict.stderr).error;
+    const merged = s.alice.file("merged.md");
+    expect(err.next).toEqual([
+      `awiki proposal pull ${id} --merged --out merged.md`,
+      `awiki proposal accept ${id} --head ${made.head.id} --base ${err.details.live.id} --file merged.md`,
+    ]);
+    const shown = await s.alice.j("proposal", "show", id, "--compare");
+    expect(shown.next[1]).toBe(
+      `awiki proposal accept ${id} --head ${shown.comparison.head.id} --base ${shown.comparison.live.id} --file merged.md`,
+    );
+    await s.alice.j("proposal", "pull", id, "--merged", "--out", merged);
+    expect(await readFile(merged, "utf8")).toContain("<<<<<<<");
+    const resolved = "# Plan\n\none\n\ntwo, settled\n\nthree\n";
+    await writeFile(merged, resolved);
+    const out = await s.alice.j(
+      "proposal",
+      "accept",
+      id,
+      "--head",
+      "2",
+      "--base",
+      "2",
+      "--file",
+      merged,
+    );
+    expect(out).toMatchObject({ unchanged: false, version: { number: 3 } });
+    expect((await s.alice.r("content", s.target, "--raw")).stdout).toBe(resolved);
+    const missing = await s.alice.r(
+      "proposal",
+      "accept",
+      id,
+      "--head",
+      "2",
+      "--base",
+      "3",
+      "--file",
+      s.alice.file("nope.md"),
+      "--json",
+    );
+    expect(missing.code).toBe(2);
+    expect(JSON.parse(missing.stderr).error.details).toEqual({
+      field: "file",
+      reason: "unreadable",
+    });
+  });
+
+  it("saves only asset ids from the server as files with pull --assets", async () => {
+    const s = await forked();
+    const made = (await s.bob.j("proposal", "create", s.fork)).proposal;
+    // A server (or a row) naming an "asset" that is a path must not be written anywhere.
+    const fork = await db.kysely
+      .selectFrom("pages")
+      .select(["space_id", "owner_id"])
+      .where("id", "=", s.fork)
+      .executeTakeFirstOrThrow();
+    const head = await db.kysely
+      .selectFrom("versions")
+      .select(["id", "body_sha256"])
+      .where("id", "=", made.head.id)
+      .executeTakeFirstOrThrow();
+    const evil = "../escaped.png";
+    await db.kysely
+      .insertInto("assets")
+      .values({
+        id: evil,
+        sha256: head.body_sha256,
+        size: 1,
+        mime: "image/png",
+        filename: null,
+        alt: null,
+        owner_id: fork.owner_id,
+        space_id: fork.space_id,
+        page_id: s.fork,
+        created_at: clock.now(),
+        deleted_at: null,
+      })
+      .execute();
+    await db.kysely
+      .insertInto("version_assets")
+      .values({ version_id: head.id, asset_id: evil })
+      .execute();
+    const dir = s.alice.file("assets");
+    const r = await s.alice.r("proposal", "pull", made.id, "--assets", dir, "--json");
+    expect(r.code).toBe(2);
+    expect(JSON.parse(r.stderr).error.details).toEqual({ field: "assets", reason: "invalid" });
+    await expect(readFile(s.alice.file("escaped.png"))).rejects.toThrow();
+  });
+
   it("withdraws, and says nothing about proposals the caller can't see", async () => {
     const s = await forked();
     const id = (await s.bob.j("proposal", "create", s.fork)).proposal.id as string;

@@ -29,15 +29,14 @@
  *
  * Log lines carry counts only, never page ids or titles (hard rule 9).
  */
-import type { ExpressionBuilder } from "kysely";
 import type { Db } from "../db/connect.js";
-import type { Database } from "../db/schema.js";
 import { PURGE_AFTER_MS } from "../http/pages.js";
 import type { Ctx } from "../store/context.js";
-import { READ_FOLD_MARK_KEY, readsThrough } from "../store/read-stats.js";
+import { readsThrough } from "../store/read-stats.js";
 import { type Clock, readCtx, transaction } from "../store/tx.js";
 import { deleteClosedProposals } from "./cleanup-proposals.js";
 import { deleteOldPageReaders, deleteOldPageReads, readStatsCutoff } from "./cleanup-reads.js";
+import { handoffFinishedBy, jobFinishedBy } from "./cleanup-where.js";
 import { purgePageBatch } from "./purge-pages.js";
 import type { JobHandler } from "./worker.js";
 
@@ -124,41 +123,6 @@ function stopIfAborted(signal: AbortSignal | undefined): void {
 }
 
 const deleted = (r: { numDeletedRows: bigint }) => Number(r.numDeletedRows);
-
-type HandoffEb = ExpressionBuilder<Database, "handoffs">;
-
-/**
- * A handoff finished at or before `cutoff`: done or failed (their last
- * update), expired (when it expired; `updated_at` moves when it is marked
- * expired), or still open on paper but past its expiry and lease (core
- * `effectiveState`).
- */
-function handoffFinishedBy(cutoff: number) {
-  return (eb: HandoffEb) =>
-    eb.or([
-      eb.and([eb("state", "in", ["done", "failed"]), eb("updated_at", "<=", cutoff)]),
-      eb.and([eb("state", "=", "expired"), eb("expires_at", "<=", cutoff)]),
-      eb.and([
-        eb("state", "in", ["pending", "claimed", "working"]),
-        eb("expires_at", "<=", cutoff),
-        eb.or([eb("lease_until", "is", null), eb("lease_until", "<=", cutoff)]),
-      ]),
-    ]);
-}
-
-type JobEb = ExpressionBuilder<Database, "jobs">;
-
-/** Finished jobs past their days. Never the read fold's `through` marker, which is state, not a job. */
-function jobFinishedBy(doneCutoff: number, failedCutoff: number) {
-  return (eb: JobEb) =>
-    eb.and([
-      eb("key", "!=", READ_FOLD_MARK_KEY),
-      eb.or([
-        eb.and([eb("state", "=", "done"), eb("updated_at", "<=", doneCutoff)]),
-        eb.and([eb("state", "=", "failed"), eb("updated_at", "<=", failedCutoff)]),
-      ]),
-    ]);
-}
 
 /** One pass over every kind. Throws if aborted; batches committed before stay deleted. */
 export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {

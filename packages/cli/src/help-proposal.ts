@@ -5,7 +5,7 @@ export const PROPOSAL_HELP: Record<string, string> = {
        awiki proposal show <mp_> [--compare] [--rendered]
        awiki proposal pull <mp_> [--merged] [--out <file>] [--assets <dir>]
        awiki proposal update <mp_> [--head <N>] [--note <text>]
-       awiki proposal accept <mp_> --head <v> --base <v> [--title <text>] [--note <text>]
+       awiki proposal accept <mp_> --head <v> --base <v> [--file <resolved>] [--title <text>] [--note <text>]
        awiki proposal reject <mp_> --head <v> [--note <text>]
        awiki proposal withdraw <mp_> [--note <text>]
 
@@ -37,8 +37,10 @@ earlier review becomes stale), or change the note.
 accept: publish the merge as a new version of the target, as you. --head is
 the head you reviewed and --base the target's live version you compared
 with (ids, or their numbers); if either moved since, nothing is written.
-A conflict is refused: ask the fork's managers to merge the target's changes
-into a new head. The new version also shows the head's images its body names.
+A conflict is refused: pull the merge (pull --merged --out <file>), resolve
+it, and accept with --file <file>, which publishes that file as it is
+instead of the server's merge. The new version also shows the head's images
+its body names.
 
 reject: close it without changing anything. withdraw: take it back (fork
 managers). Closed proposals can't be reopened; propose again instead.
@@ -58,6 +60,8 @@ managers). Closed proposals can't be reopened; propose again instead.
   --out <file>       pull: write the body to this file instead of printing it
   --assets <dir>     pull: also save the images the head shows in this directory
   --base <v>         accept: the target's live version you compared with
+  --file <resolved>  accept: publish this body as it is (your resolution of a
+                     conflict, or of the merge) instead of the server's merge
   --title <text>     accept: the new version's title, needed when both sides
                      changed it
 
@@ -76,6 +80,7 @@ Examples:
   awiki proposal ls awiki://team/plan --state open --json
   awiki proposal show mp_3n8q2w5e7r9t --compare --json
   awiki proposal pull mp_3n8q2w5e7r9t --merged --out merged.html
+  awiki proposal accept mp_3n8q2w5e7r9t --head 4 --base 7 --file merged.html --json
   awiki proposal accept mp_3n8q2w5e7r9t --head 4 --base 7 --note "Thanks" --json
   awiki proposal reject mp_3n8q2w5e7r9t --head 4 --note "Out of scope" --json
   awiki proposal withdraw mp_3n8q2w5e7r9t --json

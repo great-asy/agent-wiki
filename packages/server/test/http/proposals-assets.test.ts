@@ -124,6 +124,19 @@ for (const engine of ENGINES) {
       expect((await live(s.alice, s.src)).id).toBe(out.version.id);
     });
 
+    it("carries the new head's assets once the head moves, and no longer the old head's", async () => {
+      const s = await illustrated();
+      expect((await assetVia(s.alice, s.mp, s.E)).status).toBe(200);
+      // v4 shows A and B; E was only on the old head (v3).
+      const moved = ok(await s.bob.as("PATCH", `/api/v1/merge-proposals/${s.mp}`, { head: "4" }));
+      expect(moved.head).toMatchObject({ number: 4, assets: [s.A, s.B].sort() });
+      const gone = await assetVia(s.alice, s.mp, s.E);
+      expect(gone.status).toBe(404);
+      expect(gone.json.error.code).toBe("not_found");
+      for (const kept of [s.A, s.B]) expect((await assetVia(s.alice, s.mp, kept)).status).toBe(200);
+      expect((await assetVia(s.alice, s.mp, s.D)).status).toBe(404);
+    });
+
     it("serves no asset once rejected or withdrawn", async () => {
       const s = await illustrated();
       ok(await reject(s.alice, s.mp, { head: s.v3.version.id }));

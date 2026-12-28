@@ -6,7 +6,7 @@
  * others: `--json` marks them with `untrustedField` and human output wraps
  * them (hard rule 8).
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { AwikiError, isId, untrustedField, wrapUntrusted } from "@awiki/core";
 import type { List, Page, Version } from "../api-types.js";
@@ -41,6 +41,7 @@ export const PROPOSAL_FLAGS = {
   assets: "string",
   base: "string",
   title: "string",
+  file: "string",
 } as const;
 
 function proposalId(raw: string | undefined, action: string): string {
@@ -185,9 +186,13 @@ async function show(ctx: Ctx, args: ParsedArgs, id: string): Promise<Output> {
     await client.request<Comparison>("GET", `/merge-proposals/${id}/compare`, { query: { mode } })
   ).body;
   const src = `merge proposal ${id}`;
+  const merged = `merged.${p.head.kind === "md" ? "md" : "html"}`;
   const next =
     c.status === "conflict"
-      ? [`awiki proposal pull ${id} --merged --out merged.${p.head.kind === "md" ? "md" : "html"}`]
+      ? [
+          `awiki proposal pull ${id} --merged --out ${merged}`,
+          `awiki proposal accept ${id} --head ${c.head.id} --base ${c.live.id} --file ${merged}`,
+        ]
       : [
           `awiki proposal accept ${id} --head ${c.head.id} --base ${c.live.id}`,
           `awiki proposal reject ${id} --head ${c.head.id} --note "<why>"`,
@@ -218,6 +223,17 @@ async function pull(ctx: Ctx, args: ParsedArgs, id: string): Promise<Output> {
     const p = (await client.request<Proposal>("GET", `/merge-proposals/${id}`)).body;
     await mkdir(resolve(ctx.io.cwd, dir), { recursive: true });
     for (const asset of p.head.assets ?? []) {
+      // The id becomes a file name: take only what is an asset id, never a path.
+      if (!isId("asset", asset)) {
+        throw new AwikiError(
+          "invalid_argument",
+          `The server named an asset ${JSON.stringify(asset)}, which isn't an asset id.`,
+          {
+            hint: "Check that --server points at an awiki server.",
+            details: { field: "assets", reason: "invalid" },
+          },
+        );
+      }
       const a = await client.requestRaw("GET", `/merge-proposals/${id}/assets/${asset}`);
       await writeFile(join(resolve(ctx.io.cwd, dir), asset), new Uint8Array(await a.arrayBuffer()));
       saved.push(asset);
@@ -267,12 +283,11 @@ interface Accepted {
 async function accept(ctx: Ctx, args: ParsedArgs, id: string): Promise<Output> {
   const client = await signedIn(ctx, args);
   const current = (await client.request<Proposal>("GET", `/merge-proposals/${id}`)).body;
-  const live = (await client.request<{ page: Page }>("GET", `/pages/${current.target.id}`)).body
+  const target = (await client.request<{ page: Page }>("GET", `/pages/${current.target.id}`)).body
     .page;
-  const liveRef = (live as unknown as { live: Ref }).live;
   const body: Record<string, unknown> = {
     head: versionFlag(stringFlag(args, "head"), "head", current.head, id),
-    base_version: versionFlag(stringFlag(args, "base"), "base", liveRef, id),
+    base_version: versionFlag(stringFlag(args, "base"), "base", target.live, id),
     provenance: await collectProvenance({
       mode: "default",
       env: ctx.io.env,
@@ -282,6 +297,16 @@ async function accept(ctx: Ctx, args: ParsedArgs, id: string): Promise<Output> {
       client: ctx.io.client,
     }),
   };
+  // `--file`: your resolution, published as it is instead of the server's merge.
+  const file = stringFlag(args, "file");
+  if (file !== undefined) {
+    body.content = await readFile(resolve(ctx.io.cwd, file), "utf8").catch(() => {
+      throw new AwikiError("invalid_argument", `Can't read ${file}.`, {
+        hint: "--file takes the resolved body, e.g. from `awiki proposal pull <mp_> --merged --out <file>`.",
+        details: { field: "file", reason: "unreadable" },
+      });
+    });
+  }
   const title = stringFlag(args, "title");
   if (title !== undefined) body.title = title;
   const note = stringFlag(args, "note");

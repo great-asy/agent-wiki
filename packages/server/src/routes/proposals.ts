@@ -28,7 +28,7 @@ import { idempotentWrite } from "../http/idempotent.js";
 import { pageJson, versionJson } from "../http/page-json.js";
 import { denialError, notFound, parseVersionSelector } from "../http/pages.js";
 import { parseProvenance, writerOf } from "../http/publish-body.js";
-import { acceptProposal } from "../proposals/accept.js";
+import { acceptProposal, prepareAccept } from "../proposals/accept.js";
 import { onlyFields, optionalText, versionIdField } from "../proposals/errors.js";
 import {
   type LoadedProposal,
@@ -257,22 +257,21 @@ export function proposalRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       "closed_note",
       "provenance",
     ]);
+    let content: string | undefined;
     if (body.content !== undefined && body.content !== null) {
-      throw new AwikiError(
-        "invalid_argument",
-        "Accepting with your own resolved `content` isn't supported yet.",
-        {
-          hint: "Accept without `content` to publish the server's merge. If the proposal conflicts, ask the fork's managers to merge the target's changes into a new head.",
-          next: [`awiki proposal show ${id} --compare`],
-          details: { field: "content", reason: "unsupported" },
-        },
-      );
+      if (typeof body.content !== "string") {
+        throw new AwikiError("invalid_argument", "`content` must be the resolved body, a string.", {
+          details: { field: "content", reason: "invalid" },
+        });
+      }
+      content = body.content;
     }
     const head = versionIdField(body.head, "head");
     const baseVersion = versionIdField(body.base_version, "base_version");
     let title: string | undefined;
     if (body.title !== undefined && body.title !== null) {
-      if (typeof body.title !== "string" || body.title.length < 1 || body.title.length > 500) {
+      const chars = typeof body.title === "string" ? Array.from(body.title).length : 0;
+      if (typeof body.title !== "string" || chars < 1 || chars > 500) {
         throw new AwikiError("invalid_argument", "`title` must be a string of 1–500 characters.", {
           details: { field: "title", reason: "invalid" },
         });
@@ -283,19 +282,23 @@ export function proposalRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
     const closed = closedNote(body.closed_note, "closed_note");
     const provenance = parseProvenance(body.provenance);
     const writer = writerOf(auth, provenance);
+    const input = {
+      head,
+      baseVersion,
+      provenance,
+      ...optional("content", content),
+      ...optional("title", title),
+      ...optional("note", versionNote),
+      ...optional("closedNote", closed),
+    };
+    // The body is stored before the transaction, as for a publish.
+    const stored = await prepareAccept(read(), deps.blobs, writer, id, input);
     return idempotentWrite(
       c,
       deps,
       { actorId: auth.user.id, route: `POST /merge-proposals/${id}/accept`, rawBody: raw },
       async (tx) => {
-        const out = await acceptProposal(tx, deps.blobs, writer, id, {
-          head,
-          baseVersion,
-          provenance,
-          ...optional("title", title),
-          ...optional("note", versionNote),
-          ...optional("closedNote", closed),
-        });
+        const out = await acceptProposal(tx, deps.blobs, writer, id, input, stored);
         const access = out.loaded.target.access;
         return {
           status: out.unchanged ? 200 : 201,
@@ -342,12 +345,17 @@ export function proposalRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       deps,
       { actorId: auth.user.id, route: `POST /merge-proposals/${id}/withdraw`, rawBody: raw },
       async (tx) => {
-        const { answer, loaded } = await withdrawProposal(tx, writer, id, optional("note", n));
+        const { answer, row } = await withdrawProposal(tx, writer, id, optional("note", n));
         switch (answer.status) {
+          // Only callers who see the proposal get here, so loading it in full says nothing more.
           case 200:
-            return { status: 200, body: await json(tx, auth.actor, loaded as LoadedProposal) };
+            return {
+              status: 200,
+              body: await json(tx, auth.actor, await viewProposal(tx, auth.actor, id)),
+            };
           case 409:
-            throw await stateConflict(tx, (loaded as LoadedProposal).row);
+            if (!row) throw new Error("withdraw: 409 without its proposal");
+            throw await stateConflict(tx, row);
           case 403:
             throw withdrawForbidden(id, answer.denial);
           case 401:

@@ -23,7 +23,7 @@ import { denialError, notFound, resolveVersion } from "../http/pages.js";
 import type { Writer } from "../publish.js";
 import type { Ctx } from "../store/context.js";
 import { appendEvent } from "../store/events.js";
-import { loadPageAccess } from "../store/pages.js";
+import { loadPageAccess, pageAccessMap } from "../store/pages.js";
 import { getVersion } from "../store/versions.js";
 import { assertMergeable, proposalDenialError, staleHead } from "./errors.js";
 import { type LoadedProposal, loadProposal, mergeBase, stateConflict } from "./load.js";
@@ -197,13 +197,15 @@ export async function updateProposal(
     set.head_version_id = head.id;
   }
   if (input.note !== undefined) set.note = input.note;
-  await ctx.q
+  const r = await ctx.q
     .updateTable("merge_proposals")
     .set(set)
     .where("id", "=", row.id)
     .where("state", "=", "open")
-    .execute();
+    .executeTakeFirst();
   const updated = await getRow(ctx, row.id);
+  // Closed by someone else since the lookup: nothing changed, no event.
+  if (Number(r.numUpdatedRows) !== 1) throw await stateConflict(ctx, updated);
   await proposalEvent(ctx, updated, { actorId: w.actor.userId });
   return { ...loaded, row: updated };
 }
@@ -218,8 +220,7 @@ export async function rejectProposal(
   const loaded = await forWrite(ctx, w.actor, id, proposalDecideDenial);
   const { row } = loaded;
   if (row.state !== "open") throw await stateConflict(ctx, row);
-  if (row.head_version_id !== input.head)
-    throw staleHead(row, (await getVersion(ctx, row.head_version_id)) as never);
+  if (row.head_version_id !== input.head) throw await staleHead(ctx, row);
   const now = ctx.now();
   const r = await ctx.q
     .updateTable("merge_proposals")
@@ -240,25 +241,49 @@ export async function rejectProposal(
 }
 
 /**
- * `POST /merge-proposals/:id/withdraw` (`withdrawOutcome`). Every path runs
- * the same lookup and the same conditional `UPDATE … WHERE state = 'open'`;
- * only one that may withdraw can match a row (D55, "What is left: timing").
+ * `POST /merge-proposals/:id/withdraw` (`withdrawOutcome`).
+ *
+ * D55, "What is left: timing": past the 401/403 checks (which don't look at
+ * the id), every path does the same work, whatever `id` names (nothing, a
+ * malformed id, or a proposal in any state on a live or deleted target):
+ *
+ * 1. one `SELECT` of the proposal row, without a lock, also for a malformed id;
+ * 2. one access query for two pages (`pageAccessMap`): the proposal's target
+ *    and fork, or for an id that names nothing two ids that name no page, so
+ *    the statement and its parameters have the same shape;
+ * 3. one conditional `UPDATE … WHERE id AND state = 'open' AND <withdraws>`.
+ *    `<withdraws>` is a constant, so when it is false the database scans and
+ *    locks nothing. When it is true (the caller manages the fork and it was
+ *    open) the `UPDATE` takes the row lock, and only then can the call wait
+ *    for a concurrent accept or reject; nobody else ever waits on that lock.
+ *
+ * What still differs, and is not removed here: steps 1 and 2 find rows or
+ * don't (index hits, not extra statements), and a call that withdraws also
+ * writes the event (D55 accepts that bit, for the fork's managers only).
+ * Callers who see the proposal get 200/403/409 and are then loaded in full.
  */
 export async function withdrawProposal(
   ctx: Ctx,
   w: Writer,
   id: string,
   input: { note?: string },
-): Promise<{ answer: WithdrawAnswer; loaded: LoadedProposal | null }> {
+): Promise<{ answer: WithdrawAnswer; row: MergeProposalsTable | null }> {
   const actor = w.actor;
   const early = withdrawOutcome(actor, null);
-  if (early.answer.status !== 204) return { answer: early.answer, loaded: null };
-  const loaded = await loadProposal(ctx, actor, id, { lock: true });
+  if (early.answer.status !== 204) return { answer: early.answer, row: null };
+  const found = await ctx.q
+    .selectFrom("merge_proposals")
+    .selectAll()
+    .where("id", "=", id)
+    .executeTakeFirst();
+  const ids: [string, string] = found
+    ? [found.target_page_id, found.fork_page_id]
+    : [`${id}#target`, `${id}#fork`];
+  const access = await pageAccessMap(ctx, actor, ids);
+  const target = access.get(ids[0]);
   const outcome = withdrawOutcome(
     actor,
-    loaded
-      ? { state: loaded.row.state, target: loaded.target.access, fork: loaded.fork?.access ?? null }
-      : null,
+    found && target ? { state: found.state, target, fork: access.get(ids[1]) ?? null } : null,
   );
   const now = ctx.now();
   const r = await ctx.q
@@ -277,13 +302,13 @@ export async function withdrawProposal(
   if (Number(r.numUpdatedRows) === 1) {
     const updated = await getRow(ctx, id);
     await proposalEvent(ctx, updated, { actorId: actor.userId });
-    return { answer: outcome.answer, loaded: loaded ? { ...loaded, row: updated } : null };
+    return { answer: outcome.answer, row: updated };
   }
-  if (outcome.answer.status === 200 && loaded) {
+  if (outcome.answer.status === 200 && found) {
     // Closed by someone else between the lookup and the update.
     throw await stateConflict(ctx, await getRow(ctx, id));
   }
-  return { answer: outcome.answer, loaded };
+  return { answer: outcome.answer, row: outcome.answer.status === 204 ? null : (found ?? null) };
 }
 
 /**

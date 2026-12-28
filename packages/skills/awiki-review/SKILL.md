@@ -84,7 +84,14 @@ awiki proposal accept mp_3n8q2w5e7r9t --head v_8k2m4p6r8t0v --base v_1a3c5e7g9j2
 awiki proposal reject mp_3n8q2w5e7r9t --head v_8k2m4p6r8t0v --note "Out of scope" --json
 ```
 
-Accepting publishes the merge as a new version of the page, as you, with `provenance.merge_proposal` set; nobody gains access to either page. Failures, all exit 6: `stale_head` (the proposer moved the head) or `stale_base` (someone published the page) mean compare again; `merge_conflict` means both sides changed the same lines; nothing is written, so ask the proposer to merge the page's changes into their fork and update the proposal; `proposal_state` means it was already accepted, rejected or withdrawn. Exit 4 with `details.need` `edit` means the user may only read the page.
+After a `merge_conflict`, resolve the merge in a file and publish that file as it is:
+
+```sh
+awiki proposal pull mp_3n8q2w5e7r9t --merged --out merged.md
+awiki proposal accept mp_3n8q2w5e7r9t --head v_8k2m4p6r8t0v --base v_1a3c5e7g9j2l --file merged.md --json
+```
+
+Accepting publishes the merge as a new version of the page, as you, with `provenance.merge_proposal` set; nobody gains access to either page. Failures, all exit 6: `stale_head` (the proposer moved the head) or `stale_base` (someone published the page) mean compare again; `merge_conflict` means both sides changed the same lines and nothing is written: either resolve it with the user (pull the merge with conflict markers, edit the file until no `<<<<<<<` markers are left, show the user the result, then accept that file as it is), or ask the proposer to merge the page's changes into their fork and update the proposal; `proposal_state` means it was already accepted, rejected or withdrawn. Exit 4 with `details.need` `edit` means the user may only read the page.
 
 ## When publishing conflicts
 

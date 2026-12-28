@@ -1,6 +1,8 @@
 /** Errors and small checks the proposal writes share (D55, docs/errors.md). */
 import { AwikiError, type Denial, isForkableKind } from "@awiki/core";
 import type { MergeProposalsTable, VersionsTable } from "../db/schema.js";
+import type { Ctx } from "../store/context.js";
+import { getVersion } from "../store/versions.js";
 import { proposalNotFound } from "./load.js";
 
 /** A denial from `proposalUpdateDenial`/`proposalDecideDenial`/… as the API's error. */
@@ -27,7 +29,11 @@ export function proposalDenialError(id: string, denial: Denial): AwikiError {
   );
 }
 
-export function staleHead(row: MergeProposalsTable, head: VersionsTable): AwikiError {
+/** `409 stale_head`, naming the proposal's current head. */
+export async function staleHead(ctx: Ctx, row: MergeProposalsTable): Promise<AwikiError> {
+  const head = await getVersion(ctx, row.head_version_id);
+  // `head_version_id` references `versions`, and versions are never deleted alone.
+  if (!head) throw new Error(`merge proposal ${row.id} has no head version`);
   return new AwikiError(
     "conflict",
     `${row.id} has a newer head: v${head.number} of the fork, not the one you reviewed.`,

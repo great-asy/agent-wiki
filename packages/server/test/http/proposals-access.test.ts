@@ -140,6 +140,25 @@ for (const engine of ENGINES) {
       expect(seen.head.title).toBeNull();
     });
 
+    it("lets the fork's manager withdraw while the target is deleted: 204, and it is withdrawn", async () => {
+      const p = await proposed();
+      await fx.deletePage(p.alice, p.target);
+      const outsider = await person();
+      const byOutsider = await withdraw(outsider, p.mp);
+      expect(byOutsider.status).toBe(204);
+      expect((await proposalRow(p.mp))?.state).toBe("open");
+      const w = await withdraw(p.bob, p.mp, { note: "never mind" });
+      expect(shape(w)).toEqual(shape(byOutsider));
+      expect(await proposalRow(p.mp)).toMatchObject({
+        state: "withdrawn",
+        closed_by: p.bob.id,
+        closed_note: "never mind",
+      });
+      // Restored, its reviewers find it withdrawn.
+      ok(await p.alice.as("POST", `/api/v1/pages/${p.target}/restore`));
+      expect(ok(await show(p.alice, p.mp)).state).toBe("withdrawn");
+    });
+
     it("answers 204 to everyone who can't see it, whatever the id names, and withdraws only an open one of a manager", async () => {
       const outsider = await person();
       // Proposals in every state, each by a Bob who then loses the target.

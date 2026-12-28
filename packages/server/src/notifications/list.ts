@@ -7,19 +7,13 @@
  * then decides per event, and access is checked per page through the one read
  * predicate, before anything is counted or cut into pages.
  */
-import {
-  type Actor,
-  type MergeProposalState,
-  manageDenial,
-  type PageAccess,
-  proposalViewDenial,
-  readDenial,
-} from "@awiki/core";
+import { type Actor, manageDenial, readDenial } from "@awiki/core";
 import type { Selectable } from "kysely";
 import type { CommentsTable, EventsTable, HandoffsTable, PagesTable } from "../db/schema.js";
 import { type Ctx, json } from "../store/context.js";
 import { loadPageAccess } from "../store/pages.js";
-import { proposalNotice, proposalsNamed } from "./proposals.js";
+import { proposalNotice, proposalSeer, proposalsNamed } from "./proposals.js";
+import type { Notification, NotificationCursor, NotificationKind } from "./types.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** Older ones aren't listed. */
@@ -29,40 +23,7 @@ export const MAX_UNREAD = 100;
 const EXCERPT = 200;
 const CHUNK = 100;
 
-export type NotificationKind =
-  | "mention"
-  | "reply"
-  | "comment"
-  | "resolved"
-  | "handoff"
-  | "handoff_result"
-  | "published"
-  | "shared"
-  | "access_request"
-  | "merge_proposal"
-  | "merge_proposal_result";
-
-export interface Notification {
-  id: string;
-  kind: NotificationKind;
-  createdAt: number;
-  page: PagesTable;
-  actorId: string;
-  thread: string | null;
-  comment: string | null;
-  excerpt: string | null;
-  handoff: string | null;
-  version: { id: string; number: number } | null;
-  scope: "read" | "edit" | null;
-  /** `merge_proposal`, `merge_proposal_result`: the proposal and its state now (D55). */
-  proposal: { id: string; state: MergeProposalState } | null;
-}
-
-/** Where a page of the list ended: newest first, then by id. */
-export interface NotificationCursor {
-  t: number;
-  i: string;
-}
+export type { Notification, NotificationCursor, NotificationKind };
 
 const TYPES = [
   "comment.created",
@@ -325,15 +286,7 @@ async function* notifications(
 ): AsyncGenerator<Notification> {
   const since = Math.max(newerThan, ctx.now() - NOTIFICATION_DAYS * DAY);
   const pages = new Map<string, Promise<{ page: PagesTable; manage: boolean } | null>>();
-  const accessOf = new Map<string, Promise<PageAccess | null>>();
-  const access = (id: string) => {
-    let p = accessOf.get(id);
-    if (!p) {
-      p = loadPageAccess(ctx, actor, id).then((l) => l?.access ?? null);
-      accessOf.set(id, p);
-    }
-    return p;
-  };
+  const seesProposal = proposalSeer(ctx, actor);
   const readable = (id: string) => {
     let p = pages.get(id);
     if (!p) {
@@ -345,11 +298,6 @@ async function* notifications(
       pages.set(id, p);
     }
     return p;
-  };
-  /** Proposal notifications follow who may see the proposal now (D55). */
-  const seesProposal = async (targetId: string, forkId: string) => {
-    const target = await access(targetId);
-    return target !== null && proposalViewDenial(actor, target, await access(forkId)) === null;
   };
   async function* visible(list: Found[]): AsyncGenerator<Notification> {
     for (const { pageId, needsManage, forkId, ...n } of list) {
