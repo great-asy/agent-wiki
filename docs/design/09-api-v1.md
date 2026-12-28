@@ -88,6 +88,7 @@ Every write accepts `Idempotency-Key: <1–128 printable chars>`. The server sto
 | v0.3 | `GET /search?q=&space=&folder=&kind=`, `GET /pages/:id/related`, `GET /notifications`, `POST /notifications/read` (D40), `GET/POST /pages/:id/share-links`, `DELETE /share-links/:id`, `POST /share-links/redeem` (secret in the body, D38), `POST /pages/:id/access-requests`, `GET /access-requests` (pages I manage), `POST /access-requests/:id/{approve,reject}`, space members |
 | v0.4 | `POST /blobs:check`, `PUT /blobs/:sha256`, `GET/POST /assets`, `GET/DELETE /assets/:id`, `GET /assets/:id/content`, `GET /pages/:id/assets`, `POST/GET /pages/:id/pdf`, `GET /pages/:id/cover`, `POST/GET /comments/:id/crop`, app publish via manifest (§14.4) |
 | v0.5 | `GET /changes?scope=&since=&cursor=&limit=` (initial enumeration and net changes for mounts, §13.5, D50), OIDC on the app origin (§12.7, D52), `GET /pages/:id/reads` (read counts, §18.6, D54; `awiki reads`, #192), webhooks (`/webhooks…`) |
+| v0.6 | `GET/POST /pages/:id/suggestions`, `GET /suggestions/:id`, `GET /suggestions/:id/compare`, `POST /suggestions/:id/{accept,decline,withdraw}` (D56, #216); discussion through the comment routes |
 | v0.7 | `POST /pages/:id/forks` (D55, #231); `GET/POST /pages/:id/merge-proposals`, `GET/PATCH /merge-proposals/:id`, `GET /merge-proposals/:id/compare`, `GET /merge-proposals/:id/content`, `GET /merge-proposals/:id/assets/:asset_id`, `POST /merge-proposals/:id/{accept,reject,withdraw}` (D55, #233, #234) |
 
 ## 9.7 Example: publish

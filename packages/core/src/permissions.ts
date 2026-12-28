@@ -10,7 +10,8 @@
  * - `handoffDenial` / `handoffClaimDenial`: handing a thread to an agent, and
  *   claiming or updating that handoff (§11.5). Its states and timing are in
  *   `handoffs.ts`.
- * - Forks and merge proposals (D55) are in `permissions-forks.ts`, built only
+ * - Forks and merge proposals (D55) are in `permissions-forks.ts`, and
+ *   suggested edits (D56) in `permissions-suggestions.ts`, both built only
  *   from the functions here.
  * - The SQL form for lists and search, and the loader that builds `PageAccess`
  *   rows, live in `permissions-sql.ts`; a property test proves they agree with
@@ -93,8 +94,11 @@ export type Denial =
   | { code: "gone" }
   | {
       code: "forbidden";
-      /** What is missing: a permission, or (with reason "scope") the token scope to add. */
-      need: "read" | "edit" | "manage" | "handoff" | TokenScope;
+      /**
+       * What is missing: a permission, or (with reason "scope") the token scope
+       * to add. `author`: only the comment's or suggestion's author may (D56).
+       */
+      need: "read" | "edit" | "manage" | "handoff" | "author" | TokenScope;
       reason?: "password_required" | "scope" | "comments_off" | "not_target";
     };
 

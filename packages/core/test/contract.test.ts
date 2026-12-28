@@ -4,7 +4,8 @@ import { parse } from "yaml";
 import { ERROR_EXIT, ERROR_RETRYABLE, ERROR_STATUS, type ErrorCode } from "../src/errors.js";
 
 // Keeps the three error lists in sync: core/errors.ts, api/openapi.yaml, docs/errors.md.
-// The fork and merge proposal contract (D55) is in contract-forks.test.ts.
+// The fork and merge proposal contract (D55) is in contract-forks.test.ts, and
+// the suggested-edit contract (D56) in contract-suggestions.test.ts.
 
 const root = new URL("../../../", import.meta.url);
 const spec = parse(readFileSync(new URL("api/openapi.yaml", root), "utf8"));
@@ -177,6 +178,14 @@ describe("route contract", () => {
     "GET /changes",
     // v0.5 read stats (D54)
     "GET /pages/{page_id}/reads",
+    // v0.6 suggested edits (D56)
+    "GET /pages/{page_id}/suggestions",
+    "POST /pages/{page_id}/suggestions",
+    "GET /suggestions/{suggestion_id}",
+    "GET /suggestions/{suggestion_id}/compare",
+    "POST /suggestions/{suggestion_id}/accept",
+    "POST /suggestions/{suggestion_id}/decline",
+    "POST /suggestions/{suggestion_id}/withdraw",
     // v0.7 forks and merge proposals (D55)
     "POST /pages/{page_id}/forks",
     "GET /pages/{page_id}/merge-proposals",

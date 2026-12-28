@@ -19,6 +19,7 @@ export const ID_PREFIXES = {
   event: "ev",
   webhook: "wh",
   merge_proposal: "mp",
+  suggestion: "sg",
   job: "job",
   request: "req",
 } as const;

@@ -4,7 +4,7 @@
 
 A **thread** is a root comment with an anchor (§11.2) plus replies. Only roots carry anchor and state.
 
-Comments, anchors and reactions are contracted in D32 (migration `0006_comments`, `api/openapi.yaml` › comments); handoffs and `watch` follow in their own contract.
+Comments, anchors and reactions are contracted in D32 (migration `0006_comments`, `api/openapi.yaml` › comments); handoffs and `watch` follow in their own contract. A thread may carry a suggested edit (§11.8, D56).
 
 | Action | Who | Effect |
 | --- | --- | --- |
@@ -116,5 +116,42 @@ $ awiki watch --json
 5. `awiki review stop` ends it. Its open notes can go along as comments: `awiki publish <file> --with-review-notes` (D22).
 
 Only one agent session "owns" a review server; a second `review wait` gets `conflict` (`owned`) unless `--takeover`.
+
+## 11.8 Suggested edits (v0.6)
+
+Contract: D56; permissions in §12.12; schema `0025_suggestions`; routes under `suggestions` in `api/openapi.yaml`; constants and the pure rules in `core/suggestions.ts`.
+
+A **suggestion** proposes to replace one quoted span of one version (the **original version**) with other text. It is a thread: making one starts a thread whose root carries the quote as its anchor, the original version, and the author's explanation; the discussion is the thread's replies, and reactions, mentions, resolve, reopen and handoffs work as on any thread.
+
+```text
+$ awiki suggest pg_7f3k2m9qx0ab@3 --quote "dropped by 18%" --replace "dropped by 21%" --body "See the March run." --json
+{"suggestion":{"id":"sg_…","state":"open","version":{"number":3,…},"source":{"start":1180,"end":1194},…},"thread":{…}}
+```
+
+- **Kinds and selections**: `md`, `html` and `slides` pages; a `text` anchor, or a text quote on one slide. Element, image and whole-page anchors, and `app` pages, are refused with a reason; the answer suggests a comment instead.
+- **Quote to source**: the server finds the quote once, when the suggestion is made, in the original version's stored body (as it is, or with whitespace runs collapsed), only in text (not in tags, comments, scripts, code fences, link addresses), within one block, and exactly once (prefix and suffix break ties, as in §11.3). Otherwise `quote_not_in_source`, `quote_crosses_markup` or `quote_ambiguous`. The span is stored; versions never change, so neither does it.
+- **Replacement**: one line, ≤ 2,000 characters, may be empty. Inline Markdown on `md` pages; plain text on HTML pages, escaped when applied, so it never adds markup. It can't be changed afterwards: withdraw and suggest again.
+- **States**: `open` → `accepted` | `declined` (an editor) | `withdrawn` (its author, or deleting the thread's root, which also hides the replacement). Final. Deciding resolves the thread unless `--keep-open`; resolving or reopening the thread by hand leaves the suggestion as it is, so `handoff done` on a suggestion thread works as always.
+- **Accept** (`awiki suggestion accept <sg_> --base <v>`) is a publish on the page:
+
+```text
+accept(actor, suggestion, { base_version }):
+  BEGIN
+  require suggestionDecideDenial(actor, page) is null              # canEdit, tokens write
+  s = SELECT … FROM suggestions WHERE id = ? (FOR UPDATE on PG)
+  if s.state != open                 → conflict(suggestion_state)
+  if page.live != base_version       → conflict(stale_base)         # hard rule 4, no force
+  suggested = suggestedBody(kind, body(s.version), s.span, s.replacement)
+  body = merge3(body(s.version), body(live), suggested)             # D15; base = original version
+  if body has conflicts              → conflict(merge_conflict)     # nothing to resolve here
+  v = publish(page, body, base = live, provenance.suggestion = s.id)   # §7.3; may be unchanged
+  UPDATE suggestions SET state = accepted, result = v … WHERE id = s.id AND state = open
+  resolve thread unless keep_open
+  insert events(page.published, suggestion.updated, thread.resolved?)
+  COMMIT
+```
+
+- **Compare first**: `awiki suggestion show <sg_> --compare` runs the same merge without writing and names the live version to pass as `--base`. `awiki suggestions <page> --applies` marks which open suggestions would still merge.
+- **Agents**: suggestions arrive as threads in `awiki comments --json` (with `suggestion`) and in `awiki watch` handoffs like any thread; quote, replacement and replies are wrapped as untrusted (§16.4).
 
 **Security.** Notes become work for an agent, so nothing but the person's browser may write them. The server listens on 127.0.0.1 only and checks `Host` (DNS rebinding); every request needs the review's random key (a `SameSite=Strict` cookie set by the opened address, or a bearer token for the CLI, kept in a 0600 file in the state directory); browser writes also need our `Origin`. The draft runs in the usual sandbox from a second port, with the content origin's CSP, so it can't reach the API. A review with no open tab and no waiting agent stops after 8 hours.

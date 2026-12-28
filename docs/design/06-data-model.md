@@ -351,6 +351,10 @@ CREATE TABLE blob_uploads (                      -- files are sent ahead of the 
 
 `0024_forks` (D55, §7.10): `page_forks (page_id, source_page_id, source_version_id, created_by, created_at)`, one immutable row per fork whose base is a version of its source (composite foreign key to `versions (page_id, id)`); `merge_proposals` (`mp_…`) with a pinned `head_version_id` of the fork, `state` in `open | accepted | rejected | withdrawn`, `result_version_id` of the target exactly when accepted, a target that is the fork's own source (`(fork_page_id, target_page_id)` references `page_forks (page_id, source_page_id)`), and at most one open proposal per fork (partial unique index). Neither table grants access; both go with either page on purge.
 
+### Suggested edits (v0.6)
+
+`0025_suggestions` (D56, §11.8): `suggestions` (`sg_…`), one per thread, with the original `version_id` and the quote's span in its stored body (`source_start`, `source_end`), the `replacement`, `state` in `open | accepted | declined | withdrawn`, who decided and when, and `result_version_id` exactly when accepted. The original and the result are versions of the same page (composite foreign keys to `versions (page_id, id)`), and the thread is a root of that page anchored on the original version (composite foreign key to a new unique index `comments (page_id, id, anchor_version_id)`, which replies can't match). It grants no access; it goes with its page on purge.
+
 ### PDFs and covers (v0.4)
 
 ```sql
