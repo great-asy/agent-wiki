@@ -481,6 +481,12 @@ export interface SuggestionsTable {
   target_version_id: string | null;
   target_start: number | null;
   target_end: number | null;
+  /**
+   * The live source the confirmed target replaced, when it wasn't the quote
+   * (allowed only once the quote was gone from the live version, #218); null
+   * when it was the quote, and without a target.
+   */
+  target_text: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -802,6 +808,7 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "target_version_id",
     "target_start",
     "target_end",
+    "target_text",
     "created_at",
     "updated_at",
   ],

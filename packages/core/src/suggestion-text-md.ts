@@ -17,7 +17,18 @@ const THEMATIC = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const QUOTE = /^(?: {0,3}>[ \t]?)+/;
 const ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+(?:\[[ xX]\][ \t]+)?|$)/;
-const HTML_BLOCK = /^ {0,3}<(?:\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)|!--|\?|![A-Z])/;
+const HTML_BLOCK = /^ {0,3}<(?:\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)|!--|\?|![A-Za-z]|!\[CDATA\[)/;
+/**
+ * HTML blocks that end at a marker rather than at a blank line (CommonMark
+ * types 1–5): everything up to the marker, blank lines included, is not text.
+ */
+const HTML_UNTIL: [RegExp, RegExp][] = [
+  [/^ {0,3}<(?:script|pre|style|textarea)(?:[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^ {0,3}<!--/, /-->/],
+  [/^ {0,3}<\?/, /\?>/],
+  [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
+  [/^ {0,3}<![A-Za-z]/, />/],
+];
 const DELIMITER_ROW = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
 interface Line {
@@ -47,6 +58,8 @@ export function markdownText(body: string): SourceText {
   let block = -1;
   let fence: string | null = null;
   let html = false;
+  /** Inside an HTML block that ends at this marker (types 1–5), blank lines included. */
+  let htmlUntil: RegExp | null = null;
   let prevBlank = true;
   let inList = false;
   let i = 0;
@@ -77,6 +90,10 @@ export function markdownText(body: string): SourceText {
       const f = FENCE.exec(text)?.[1];
       if (f && f[0] === fence[0] && f.length >= fence.length && !text.slice(f.length).trim())
         fence = null;
+      continue;
+    }
+    if (htmlUntil !== null) {
+      if (htmlUntil.test(text)) htmlUntil = null;
       continue;
     }
     if (!text.trim()) {
@@ -119,7 +136,12 @@ export function markdownText(body: string): SourceText {
     }
     if (HTML_BLOCK.test(rest)) {
       flush();
-      html = true;
+      const until = HTML_UNTIL.find(([start]) => start.test(rest));
+      if (until) {
+        const opened = rest.replace(until[0], "");
+        if (!until[1].test(opened)) htmlUntil = until[1];
+        prevBlank = true;
+      } else html = true;
       continue;
     }
     const next = lines[i + 1];

@@ -30,6 +30,7 @@ export * from "./reads.js";
 export * from "./rendition/index.js";
 export * from "./search-terms.js";
 export * from "./selector.js";
+export * from "./suggestion-apply.js";
 export * from "./suggestion-locate.js";
 export * from "./suggestion-text.js";
 export { markdownText } from "./suggestion-text-md.js";

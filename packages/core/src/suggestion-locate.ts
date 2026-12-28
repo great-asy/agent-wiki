@@ -9,9 +9,12 @@
  *    shows Markdown pages as source today), then as the text a renderer shows:
  *    markers of emphasis, code spans and links left out, entities decoded.
  *    HTML is matched as its text: tags left out, entities decoded. Never fuzzy.
- * 2. **One place.** Several matches are narrowed by the anchor's prefix and
- *    suffix (their last and first 8 characters, as §11.3); more than one left
- *    is `quote_ambiguous`, none at all `quote_not_in_source`.
+ * 2. **One place.** Matches rule 3 refuses are dropped first (if every
+ *    Markdown source match is refused, the rendered text is tried). The rest
+ *    are narrowed by the anchor's prefix and suffix (their last and first 8
+ *    characters, as §11.3); more than one left is `quote_ambiguous`; none,
+ *    `quote_crosses_markup` when the text was found but only where rule 3
+ *    refuses it, else `quote_not_in_source`.
  * 3. **A span of text.** The match's source range is widened over inline
  *    elements the quote covers whole (`**p99** latency` → the bold markers go
  *    with it). It must then hold text of one block only, and no atom (image,
@@ -58,9 +61,12 @@ function collapse(text: string): { text: string; from: number[] } {
 }
 const squash = (s: string) => collapse(s).text;
 
-/** Where the quote is in `hay` (indexes of `hay`), narrowed by prefix and suffix. */
-function matches(hay: string, quote: Quote): Span[] {
-  const needle = squash(quote.exact).trim();
+/** The quote as matched: whitespace runs collapsed, trimmed (rule 1). */
+export const normalizedQuote = (exact: string) => squash(exact).trim();
+
+/** Where the quote is in `hay` (indexes of `hay`), not narrowed yet. */
+function hitsIn(hay: string, quote: Quote): Span[] {
+  const needle = normalizedQuote(quote.exact);
   if (!needle) return [];
   const c = collapse(hay);
   const hits: Span[] = [];
@@ -70,6 +76,11 @@ function matches(hay: string, quote: Quote): Span[] {
     i = c.text.indexOf(needle, i + 1)
   )
     hits.push({ start: c.from[i] as number, end: (c.from[i + needle.length - 1] as number) + 1 });
+  return hits;
+}
+
+/** Hits (indexes of `hay`) narrowed by the quote's prefix and suffix (rule 2). */
+function narrow<T extends { hit: Span }>(hay: string, quote: Quote, hits: T[]): T[] {
   if (hits.length < 2) return hits;
   const before = squash(quote.prefix ?? "")
     .trimEnd()
@@ -90,8 +101,9 @@ function matches(hay: string, quote: Quote): Span[] {
       .startsWith(after)
       ? 1
       : 0);
-  const best = Math.max(...hits.map(score));
-  return best === 0 ? hits : hits.filter((h) => score(h) === best);
+  const scores = hits.map((h) => score(h.hit));
+  const best = Math.max(...scores);
+  return best === 0 ? hits : hits.filter((_, n) => scores[n] === best);
 }
 
 /** The span widened over inline elements the quote covers whole. */
@@ -152,25 +164,44 @@ export function spanRefusal(t: SourceText, s: Span): "quote_crosses_markup" | nu
   return at >= s.end ? null : bad;
 }
 
-export interface QuoteMatch {
-  /** The source span, widened (rule 3). */
-  span: Span;
-  refusal: "quote_crosses_markup" | null;
+export interface QuoteMatches {
+  /** The places that pass rule 3 (widened source spans), narrowed by prefix and suffix. */
+  spans: Span[];
+  /** How many places the text was found at but rule 3 refused (0 when `spans` isn't empty). */
+  refused: number;
 }
 
-/** Every place the quote may be (after prefix and suffix), each judged by rule 3. */
-export function findQuote(t: SourceText, kind: PageKind, body: string, quote: Quote): QuoteMatch[] {
-  const judge = (s: Span): QuoteMatch => {
-    const span = widen(t, s);
-    return { span, refusal: spanRefusal(t, span) };
+/**
+ * Every place the quote may be. Places rule 3 refuses are dropped **before**
+ * prefix and suffix narrow the rest, so a quote that is also in a link's
+ * address or a code block is not ambiguous because of it. Markdown: the
+ * source is tried first; if none of its places passes rule 3, the rendered
+ * text is tried. Used alike to create (`locateQuote`) and to re-find
+ * (`suggestionTarget`).
+ */
+export function findQuote(t: SourceText, kind: PageKind, body: string, quote: Quote): QuoteMatches {
+  let refused = 0;
+  const pass = (hay: string, hits: Span[], toSource: (h: Span) => Span): Span[] => {
+    const ok: { hit: Span; span: Span }[] = [];
+    for (const hit of hits) {
+      const span = widen(t, toSource(hit));
+      if (spanRefusal(t, span)) refused++;
+      else ok.push({ hit, span });
+    }
+    const seen = new Set<string>();
+    return narrow(hay, quote, ok)
+      .map((o) => o.span)
+      .filter((s) => !seen.has(`${s.start}:${s.end}`) && seen.add(`${s.start}:${s.end}`));
   };
   if (kind === "md") {
-    const raw = matches(body, quote);
-    if (raw.length) return raw.map(judge);
+    const raw = pass(body, hitsIn(body, quote), (h) => h);
+    if (raw.length) return { spans: raw, refused: 0 };
   }
-  return matches(t.text, quote).map((h) =>
-    judge({ start: t.from[h.start] as number, end: t.to[h.end - 1] as number }),
-  );
+  const shown = pass(t.text, hitsIn(t.text, quote), (h) => ({
+    start: t.from[h.start] as number,
+    end: t.to[h.end - 1] as number,
+  }));
+  return { spans: shown, refused: shown.length ? 0 : refused };
 }
 
 export type LocateResult = { span: Span } | { refusal: LocateRefusal; count: number };
@@ -182,11 +213,11 @@ export function locateQuote(
   quote: Quote,
   slide: number | null = null,
 ): LocateResult {
-  const found = findQuote(sourceText(kind, body, slide), kind, body, quote);
-  if (found.length === 0) return { refusal: "quote_not_in_source", count: 0 };
-  if (found.length > 1) return { refusal: "quote_ambiguous", count: found.length };
-  const [one] = found as [QuoteMatch];
-  return one.refusal ? { refusal: one.refusal, count: 1 } : { span: one.span };
+  const { spans, refused } = findQuote(sourceText(kind, body, slide), kind, body, quote);
+  if (spans.length === 1) return { span: spans[0] as Span };
+  if (spans.length > 1) return { refusal: "quote_ambiguous", count: spans.length };
+  if (refused > 0) return { refusal: "quote_crosses_markup", count: refused };
+  return { refusal: "quote_not_in_source", count: 0 };
 }
 
 /**
@@ -194,7 +225,9 @@ export function locateQuote(
  * the original version's body and span, the live body and the quote:
  *
  * - `unchanged`: the lines the span is on are untouched (the same line diff
- *   `merge3` uses); `matches` is the span there.
+ *   `merge3` uses) and the span there still passes rule 3 on the live body
+ *   (a fence, comment or `<script>` opened above can make it code); `matches`
+ *   is the span there. Untouched lines that fail rule 3 are located as below.
  * - `moved`: those lines changed, and the quote is found once elsewhere, in a
  *   block whose text is the same as the original block's.
  * - `changed`: the quote is found once, in a block that was edited; or it is
@@ -203,8 +236,9 @@ export function locateQuote(
  * - `ambiguous`: the quote is found several times (`matches`, at most 20).
  * - `missing`: not found, and its lines were deleted.
  *
- * None of these is ever applied by itself: an editor confirms a target
- * (`accept` with `target`), which is checked by `spanRefusal` again.
+ * Every span in `matches` passes `spanRefusal` on the live body. None of
+ * these is ever applied by itself: an editor confirms a target (`accept` with
+ * `target`, checked by `confirmTarget` in `suggestion-apply.ts`).
  */
 export type SuggestionTargetStatus = "unchanged" | "moved" | "changed" | "ambiguous" | "missing";
 export const SUGGESTION_TARGET_STATUSES: readonly SuggestionTargetStatus[] = [
@@ -250,25 +284,21 @@ export function suggestionTarget(input: {
   };
   const first = lineOf(span.start);
   const last = lineOf(span.end - 1);
+  const t = sourceText(input.liveKind, live);
   const eq = chunks.find((c) => c.equal && c.aStart <= first && c.aEnd > last);
   if (eq) {
     const shift = (bo[eq.bStart + (first - eq.aStart)] as number) - (ao[first] as number);
-    return {
-      status: "unchanged",
-      matches: [{ start: span.start + shift, end: span.end + shift }],
-      region: null,
-    };
+    const there = { start: span.start + shift, end: span.end + shift };
+    // Untouched lines are still text only if nothing above made them code, a
+    // comment, a script or raw HTML (a fence or `<!--` opened before them):
+    // rule 3 on the live body, as for every other match.
+    if (!spanRefusal(t, there)) return { status: "unchanged", matches: [there], region: null };
   }
-  const t = sourceText(input.liveKind, live);
-  const found = findQuote(t, input.liveKind, live, input.quote).filter((m) => !m.refusal);
+  const found = findQuote(t, input.liveKind, live, input.quote).spans;
   if (found.length > 1)
-    return {
-      status: "ambiguous",
-      matches: found.slice(0, MAX_MATCHES).map((m) => m.span),
-      region: null,
-    };
+    return { status: "ambiguous", matches: found.slice(0, MAX_MATCHES), region: null };
   if (found.length === 1) {
-    const at = (found[0] as QuoteMatch).span;
+    const at = found[0] as Span;
     const was = blockText(sourceText(input.originalKind, original), span);
     const now = blockText(t, at);
     return {

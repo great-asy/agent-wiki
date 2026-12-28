@@ -64,12 +64,16 @@ export function nextSuggestionState(
 export const SUGGESTION_REPLACEMENT_MAX = 2000;
 export const SUGGESTION_DECISION_NOTE_MAX = 500;
 
-/** `400 invalid_argument`, `field: "decision_note"`, `reason: "required"`: declining without a reason. */
+/**
+ * `400 invalid_argument`, `field: "decision_note"`, `reason: "required"`:
+ * declining without a reason. "Not blank" is the API's `\S` (a character other
+ * than JavaScript whitespace); the 0025 CHECK is a narrower backstop (D56).
+ */
 export function decisionNoteRefusal(
   action: SuggestionAction,
   note: string | null | undefined,
 ): "required" | null {
-  return action === "decline" && !note?.trim() ? "required" : null;
+  return action === "decline" && !/\S/.test(note ?? "") ? "required" : null;
 }
 
 /**
@@ -105,24 +109,49 @@ export type SuggestionAnchorRefusal = (typeof SUGGESTION_ANCHOR_REFUSALS)[number
  * Why a replacement is refused, as the `reason` of `400 invalid_argument`
  * (with `field: "replacement"`): `no_changes` when it equals the quote,
  * `multiline_replacement` when it has a line break (a suggestion changes text
- * within one block; structure is edited by publishing), and on Markdown pages
- * `html_in_replacement` when it has raw HTML (D56).
+ * within one block; structure is edited by publishing), on Markdown pages
+ * `html_in_replacement` when it has raw HTML itself (D56), and
+ * `replacement_changes_markup` when, put at its span, it changes how anything
+ * outside the span reads (`appliedRefusal` in `suggestion-apply.ts`). The
+ * first three look at the replacement alone, the last at the result.
  */
 export const SUGGESTION_REPLACEMENT_REFUSALS = [
   "no_changes",
   "multiline_replacement",
   "html_in_replacement",
+  "replacement_changes_markup",
 ] as const;
 export type SuggestionReplacementRefusal = (typeof SUGGESTION_REPLACEMENT_REFUSALS)[number];
 
 /**
- * New `conflict` reasons of suggestions (`docs/errors.md`): `suggestion_state`
- * (not open any more) and `kind_changed` (one of the original and live
- * versions is Markdown and the other HTML, so the replacement can't be put in
- * the live one as it was reviewed). `stale_base` and `merge_conflict` are
- * reused.
+ * Why a target an editor confirms on accept is refused, as the `reason` of
+ * `400 invalid_argument` with `field: "target"` (#220): the anchor refusals (a
+ * `{ anchor }` target is located by the same rules), and `target_text_differs`
+ * when its text isn't the quote while the quote is still on the live version
+ * (`confirmTarget` in `suggestion-apply.ts`; #218 "change only the approved
+ * range").
  */
-export const SUGGESTION_CONFLICT_REASONS = ["suggestion_state", "kind_changed"] as const;
+export const SUGGESTION_TARGET_REFUSALS = [
+  "unsupported_anchor",
+  "quote_not_in_source",
+  "quote_ambiguous",
+  "quote_crosses_markup",
+  "target_text_differs",
+] as const;
+
+/**
+ * New `conflict` reasons of suggestions (`docs/errors.md`): `suggestion_state`
+ * (not open any more), `kind_changed` (one of the original and live versions
+ * is Markdown and the other HTML, so the replacement can't be put in the live
+ * one as it was reviewed) and `replacement_changes_markup` (on accept: at its
+ * target on the live version, it would change markup outside the target,
+ * `appliedRefusal`). `stale_base` and `merge_conflict` are reused.
+ */
+export const SUGGESTION_CONFLICT_REASONS = [
+  "suggestion_state",
+  "kind_changed",
+  "replacement_changes_markup",
+] as const;
 
 /**
  * The text quote a suggestion is made on: a `text` anchor, or the `text`
@@ -144,11 +173,16 @@ const LINE_BREAKS = new Set([0x0a, 0x0d, 0x2028, 0x2029]);
 /**
  * Raw HTML in Markdown: `<` before a letter, `/`, `!` or `?` starts a tag, a
  * comment, a declaration or an autolink (CommonMark). Other `<` (`a < b`,
- * `<5%`) stay text.
+ * `<5%`) stay text. This looks at the replacement alone; a `<` that makes a
+ * tag with the page's text around it is `appliedRefusal`'s.
  */
 const MD_TAG = /<[A-Za-z/!?]/;
 
-/** Why `replacement` can't replace `exact` on a page of `kind`, or null. Length is checked by the schema. */
+/**
+ * Why `replacement` can't replace `exact` on a page of `kind`, judged on the
+ * replacement alone, or null. Length is checked by the schema; what it does
+ * where it is put is `appliedRefusal` (both run on create).
+ */
 export function replacementRefusal(
   kind: SuggestableKind,
   exact: string,
@@ -170,8 +204,9 @@ export interface SourceSpan {
 /**
  * What a suggestion's replacement becomes in the source of a page of `kind`:
  * in Markdown it is inline Markdown, inserted as written (raw HTML in it was
- * refused when it was made, `html_in_replacement`); in HTML (and slides) it is
- * text, so `&`, `<` and `>` are escaped. Either way a suggestion never adds an
+ * refused when it was made, `html_in_replacement`, and so was markup it would
+ * make with the text around it, `replacement_changes_markup`); in HTML (and
+ * slides) it is text, so `&`, `<` and `>` are escaped. Either way a suggestion never adds an
  * element, an attribute or a script to the page (D56).
  */
 export function replacementSource(kind: SuggestableKind, replacement: string): string {

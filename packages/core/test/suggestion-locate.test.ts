@@ -127,6 +127,27 @@ describe("locating a quote in Markdown (D56)", () => {
     ["code fence", "```\nlet p99 = 1\n```\n", q("p99"), "quote_crosses_markup"],
     ["raw HTML", "a <b>bold</b> c\n", q("a bold c"), "quote_crosses_markup"],
     ["front matter", "---\ntitle: p99\n---\n\nbody\n", q("p99"), "quote_crosses_markup"],
+    // Refused places are dropped before ambiguity is judged (rule 2).
+    ["link text, not its address", "[example](https://example.com)\n", q("example"), "example"],
+    [
+      "in text and in a code block: the text",
+      "```\nlet p99 = 1\n```\n\np99 is fine\n",
+      q("p99"),
+      "p99",
+    ],
+    [
+      "every source place refused: the rendered text",
+      "![p99 latency](a.png) **p99** latency\n",
+      q("p99 latency"),
+      "**p99** latency",
+    ],
+    [
+      "comment until its end, blank lines included",
+      "<!-- draft\n\np99\n-->\n\np99 ok\n",
+      q("p99"),
+      "p99",
+    ],
+    ["only inside a comment", "<!-- draft\n\np99\n-->\n", q("p99"), "quote_crosses_markup"],
   ];
   for (const [name, body, quote, want] of cases)
     it(name, () => expect(at("md", body, quote)).toBe(want));
@@ -214,6 +235,26 @@ describe("where the target is on the live version (#220)", () => {
     const t = target(live);
     expect(t.status).toBe("ambiguous");
     expect(t.matches).toHaveLength(2);
+  });
+
+  it("not unchanged when untouched lines became code, a comment or a script above them", () => {
+    for (const opener of ["```\n", "<!-- \n", "<script>\n"]) {
+      const live = original.replace("Intro.\n", `Intro.\n\n${opener}`);
+      const t = target(live);
+      expect(t.status, opener).toBe("missing");
+      expect(t.matches, opener).toEqual([]);
+    }
+    const html = "<p>a</p><p>p99 18% now</p>";
+    const s = { start: html.indexOf("18%"), end: html.indexOf("18%") + 3 };
+    const t = suggestionTarget({
+      originalKind: "html",
+      original: html,
+      span: s,
+      liveKind: "html",
+      live: `<script>\n${html}`,
+      quote: q("18%"),
+    });
+    expect(t.status).toBe("missing");
   });
 
   it("missing: the paragraph was deleted", () => {

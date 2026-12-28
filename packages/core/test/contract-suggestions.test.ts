@@ -17,6 +17,7 @@ import {
   SUGGESTION_REPLACEMENT_MAX,
   SUGGESTION_REPLACEMENT_REFUSALS,
   SUGGESTION_STATES,
+  SUGGESTION_TARGET_REFUSALS,
   type SuggestionAction,
   type SuggestionState,
   suggestedBody,
@@ -115,10 +116,19 @@ describe("suggested-edit contract (D56)", () => {
     // Nullable, so deleting the root can clear it; never null while open.
     expect(sql).toMatch(/ replacement TEXT, /);
     expect(sql).toContain("CHECK (replacement IS NOT NULL OR state <> 'open')");
-    expect(sql).toContain(
-      "CHECK (state <> 'declined' OR (decision_note IS NOT NULL AND TRIM(decision_note) <> ''))",
+    // The backstop trims a literal line feed, space and tab (portable TRIM(X, Y)); `\S` is the API's.
+    expect(migration).toContain(
+      "CHECK (state <> 'declined' OR (decision_note IS NOT NULL AND TRIM(decision_note, '\n \t') <> ''))",
     );
     expect(sql).toContain("CHECK (target_version_id IS NULL OR state = 'accepted')");
+    expect(sql).toContain("CHECK (target_text IS NULL OR target_version_id IS NOT NULL)");
+    // The API's limits, in the schema too.
+    expect(sql).toContain(
+      `CHECK (replacement IS NULL OR LENGTH(replacement) <= ${SUGGESTION_REPLACEMENT_MAX})`,
+    );
+    expect(sql).toContain(
+      `CHECK (decision_note IS NULL OR LENGTH(decision_note) <= ${SUGGESTION_DECISION_NOTE_MAX})`,
+    );
   });
 
   it("names one `awiki suggestion` command and one MCP tool for every operation (#221)", () => {
@@ -128,8 +138,8 @@ describe("suggested-edit contract (D56)", () => {
       "GET …": "suggestion show <sg_>",
       "GET …/compare": "suggestion show <sg_> --compare",
       "POST …/accept": "suggestion accept <sg_> --base",
-      "POST …/decline": "suggestion decline <sg_> --reason",
-      "POST …/withdraw": "suggestion withdraw <sg_>",
+      "POST …/decline": "suggestion decline <sg_> --decision-note",
+      "POST …/withdraw": "suggestion withdraw <sg_> [--decision-note",
     };
     const mcp: Record<string, string> = {
       "GET /pages/{page_id}/suggestions": "list_suggestions",
@@ -145,7 +155,12 @@ describe("suggested-edit contract (D56)", () => {
       expect(d, name).toContain(`CLI \`awiki ${tools[name]}`);
       expect(d, name).toContain(`MCP \`${mcp[name]}\``);
       expect(d, name).not.toMatch(/awiki suggest |awiki suggestions /);
+      // One flag for the decision's note on accept, decline and withdraw.
+      expect(d, name).not.toMatch(/--reason|--note …|--note </);
     }
+    expect(flat(op(`${SG}/accept`, "post").description)).toContain("[--decision-note …]");
+    const decisions = JSON.stringify(examples(op(`${SG}/accept`, "post"), "409"));
+    expect(decisions).not.toContain("--reason");
   });
 
   it("takes an Idempotency-Key on every write and says when it replayed", () => {
@@ -187,10 +202,15 @@ describe("suggested-edit contract (D56)", () => {
     expect(Object.keys(ex).length).toBeGreaterThan(0);
     for (const [name, e] of Object.entries(ex)) {
       expect(e.value.error.code, name).toBe("invalid_argument");
-      expect(SUGGESTION_ANCHOR_REFUSALS as readonly unknown[]).toContain(
-        e.value.error.details.reason,
-      );
+      const { field, reason } = e.value.error.details;
+      const known =
+        field === "anchor" ? SUGGESTION_ANCHOR_REFUSALS : SUGGESTION_REPLACEMENT_REFUSALS;
+      expect(known as readonly unknown[], name).toContain(reason);
     }
+    expect(ex.replacement_changes_markup?.value.error.details).toEqual({
+      field: "replacement",
+      reason: "replacement_changes_markup",
+    });
   });
 
   it("shows the suggestion to readers, tied to one version and span, accepted exactly with a result", () => {
@@ -216,6 +236,10 @@ describe("suggested-edit contract (D56)", () => {
     expect(s.if).toEqual({ required: ["state"], properties: { state: { const: "accepted" } } });
     expect(s.then.properties.result).toEqual(ref("VersionRef"));
     expect(s.else.properties.result).toEqual({ type: "null" });
+    // A confirmed target says which live words it replaced when they weren't the quote (#218).
+    const target = s.properties.target.oneOf[0];
+    expect(target.required).toEqual(["version", "source", "replaced_text"]);
+    expect(target.properties.replaced_text.type).toEqual(["string", "null"]);
     // A thread carries its suggestion; not required until the feature sends it.
     const thread = schemas.Thread.allOf[1];
     expect(thread.properties.suggestion.oneOf).toEqual([ref("Suggestion"), { type: "null" }]);
@@ -268,6 +292,18 @@ describe("suggested-edit contract (D56)", () => {
     expect(target400.target_ambiguous?.value.error.details).toEqual({
       field: "target",
       reason: "quote_ambiguous",
+    });
+    expect(target400.target_text_differs?.value.error.details).toEqual({
+      field: "target",
+      reason: "target_text_differs",
+    });
+    for (const [name, e] of Object.entries(target400))
+      expect(SUGGESTION_TARGET_REFUSALS as readonly unknown[], name).toContain(
+        e.value.error.details.reason,
+      );
+    expect(ex.replacement_changes_markup?.value.error.details).toMatchObject({
+      reason: "replacement_changes_markup",
+      suggestion: { state: "open" },
     });
     expect(ex.suggestion_state?.value.error.details).toMatchObject({
       reason: "suggestion_state",
@@ -352,7 +388,11 @@ describe("suggested-edit contract (D56)", () => {
     expect(schemas.ConflictDetails.properties.suggestion.properties.id).toEqual(
       ref("SuggestionId"),
     );
-    for (const r of [...SUGGESTION_ANCHOR_REFUSALS, ...SUGGESTION_REPLACEMENT_REFUSALS])
+    for (const r of [
+      ...SUGGESTION_ANCHOR_REFUSALS,
+      ...SUGGESTION_REPLACEMENT_REFUSALS,
+      ...SUGGESTION_TARGET_REFUSALS,
+    ])
       expect(errorsDoc, r).toContain(`"${r}"`);
     expect(errorsDoc).toContain('\\| "author" \\|');
     expect(schemas.ForbiddenDetails.properties.need.description).toContain("`author`");
@@ -416,6 +456,11 @@ describe("what a suggestion changes (D56)", () => {
   it("declines only with a non-blank reason; accept and withdraw may leave it out", () => {
     expect(decisionNoteRefusal("decline", undefined)).toBe("required");
     expect(decisionNoteRefusal("decline", "  ")).toBe("required");
+    // The API's `\S`: every JavaScript whitespace is blank, as the schema pattern says.
+    const blank = " \t\n\r\v\f  　﻿";
+    expect(decisionNoteRefusal("decline", blank)).toBe("required");
+    const pattern = new RegExp(schemas.DeclineSuggestionRequest.properties.decision_note.pattern);
+    expect(pattern.test(blank)).toBe(false);
     expect(decisionNoteRefusal("decline", "Already fixed in v6")).toBeNull();
     expect(decisionNoteRefusal("accept", undefined)).toBeNull();
     expect(decisionNoteRefusal("withdraw", null)).toBeNull();

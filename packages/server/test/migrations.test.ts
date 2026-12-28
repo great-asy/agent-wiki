@@ -75,7 +75,9 @@ const SEED = [
   `INSERT INTO comments (id, page_id, thread_id, parent_id, author_id, body, anchor, anchor_version_id, state, created_at) VALUES ('cm_root0000004', 'pg_page00000000', 'cm_root0000004', NULL, 'usr_olivia', '', '{"type":"text","quote":{"exact":"Q4"}}', 'v_v1v1v1v1v1v1', 'resolved', ${T})`,
   `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, decided_by, decided_at, created_at, updated_at) VALUES ('sg_gone0000000', 'pg_page00000000', 'cm_root0000004', 'v_v1v1v1v1v1v1', 0, 2, NULL, 'withdrawn', 'usr_olivia', 'usr_alice0000000', ${T}, ${T}, ${T})`,
   `INSERT INTO comments (id, page_id, thread_id, parent_id, author_id, body, anchor, anchor_version_id, state, created_at) VALUES ('cm_root0000005', 'pg_page00000000', 'cm_root0000005', NULL, 'usr_olivia', '', '{"type":"text","quote":{"exact":"Q4"}}', 'v_v1v1v1v1v1v1', 'resolved', ${T})`,
-  `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, decided_by, decided_at, result_version_id, target_version_id, target_start, target_end, created_at, updated_at) VALUES ('sg_moved000000', 'pg_page00000000', 'cm_root0000005', 'v_v1v1v1v1v1v1', 0, 2, 'Q1', 'accepted', 'usr_olivia', 'usr_alice0000000', ${T}, 'v_v2v2v2v2v2v2', 'v_v2v2v2v2v2v2', 3, 5, ${T}, ${T})`,
+  `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, decided_by, decided_at, result_version_id, target_version_id, target_start, target_end, target_text, created_at, updated_at) VALUES ('sg_moved000000', 'pg_page00000000', 'cm_root0000005', 'v_v1v1v1v1v1v1', 0, 2, 'Q1', 'accepted', 'usr_olivia', 'usr_alice0000000', ${T}, 'v_v2v2v2v2v2v2', 'v_v2v2v2v2v2v2', 3, 5, 'Q3', ${T}, ${T})`,
+  // The limits count characters, not bytes: 2,000 two-byte characters fit.
+  `UPDATE suggestions SET replacement = '${"é".repeat(2000)}' WHERE id = 'sg_open0000000'`,
   // An approved, unconsumed CLI login.
   `INSERT INTO cli_logins (poll_hash, code, requested_scopes, user_id, scopes, created_at, expires_at, approved_at) VALUES ('${"c".repeat(64)}', 'ABCD-EFGH', '["read","write"]', 'usr_alice0000000', '["read"]', ${T}, ${T + 600_000}, ${T})`,
 ];
@@ -134,6 +136,10 @@ const REJECTED: Record<string, string> = {
   "open suggestion without a replacement (D56)": `UPDATE suggestions SET replacement = NULL WHERE id = 'sg_open0000000'`,
   "declined suggestion without a reason (D56)": `UPDATE suggestions SET state = 'declined', decided_at = ${T}, decided_by = 'usr_alice0000000' WHERE id = 'sg_open0000000'`,
   "declined suggestion with a blank reason (D56)": `UPDATE suggestions SET state = 'declined', decided_at = ${T}, decided_by = 'usr_alice0000000', decision_note = '  ' WHERE id = 'sg_open0000000'`,
+  "declined suggestion with a reason of tabs and line feeds (D56)": `UPDATE suggestions SET state = 'declined', decided_at = ${T}, decided_by = 'usr_alice0000000', decision_note = ' \t\n\t' WHERE id = 'sg_open0000000'`,
+  "replacement over 2,000 characters (D56)": `UPDATE suggestions SET replacement = '${"x".repeat(2001)}' WHERE id = 'sg_open0000000'`,
+  "decision note over 500 characters (D56)": `UPDATE suggestions SET decision_note = '${"x".repeat(501)}' WHERE id = 'sg_done0000000'`,
+  "replaced target text without a confirmed target (D56)": `UPDATE suggestions SET target_text = 'Q3' WHERE id = 'sg_done0000000'`,
   "confirmed target on an open suggestion (D56)": `UPDATE suggestions SET target_version_id = 'v_v2v2v2v2v2v2', target_start = 0, target_end = 2 WHERE id = 'sg_open0000000'`,
   "confirmed target without its span (D56)": `UPDATE suggestions SET target_version_id = 'v_v2v2v2v2v2v2' WHERE id = 'sg_done0000000'`,
   "confirmed target span without its version (D56)": `UPDATE suggestions SET target_start = 0, target_end = 2 WHERE id = 'sg_done0000000'`,

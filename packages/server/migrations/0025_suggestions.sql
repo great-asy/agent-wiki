@@ -16,9 +16,12 @@
 -- original version is the merge base. Or, when the target moved or changed on
 -- the live version (#220), an editor confirms a new target on it, and the
 -- replacement is put at that span of that version (`target_*`, recorded only
--- on accepting). `replacement` is stored as written (≤ 2,000 characters, one
--- line, no raw HTML on Markdown pages); for HTML pages it is escaped as text
--- when applied, so a suggestion never adds markup (D56). It is untrusted, and
+-- on accepting; `target_text` keeps what it replaced when that wasn't the
+-- quote, which is allowed only once the quote is gone from the live version).
+-- `replacement` is stored as written (≤ 2,000 characters, one line, no raw
+-- HTML on Markdown pages, changing no markup outside its span); for HTML
+-- pages it is escaped as text when applied, so a suggestion never adds markup
+-- (D56). It is untrusted, and
 -- it is set to NULL in the transaction that deletes the thread's root (which
 -- withdraws an open suggestion first).
 --
@@ -55,17 +58,27 @@ CREATE TABLE suggestions (
   target_version_id  TEXT,                                              -- accepted on a confirmed target: the live version it was on
   target_start       BIGINT,                                            -- and the span there
   target_end         BIGINT,
+  target_text        TEXT,                                              -- what the target replaced, when it wasn't the quote; untrusted
   created_at         BIGINT NOT NULL,
   updated_at         BIGINT NOT NULL,
   CHECK (source_start >= 0 AND source_end > source_start),
   CHECK (updated_at >= created_at),
+  -- The API's limits, in characters (code points, as JSON Schema's maxLength;
+  -- LENGTH counts them on both engines).
+  CHECK (replacement IS NULL OR LENGTH(replacement) <= 2000),
+  CHECK (decision_note IS NULL OR LENGTH(decision_note) <= 500),
   -- Open exactly while nobody has decided it.
   CHECK ((state = 'open') = (decided_at IS NULL)),
   CHECK ((decided_at IS NULL) = (decided_by IS NULL)),
   CHECK (decided_token_id IS NULL OR decided_by IS NOT NULL),
   CHECK (decision_note IS NULL OR state <> 'open'),
-  -- A decline says why.
-  CHECK (state <> 'declined' OR (decision_note IS NOT NULL AND TRIM(decision_note) <> '')),
+  -- A decline says why. The API requires a non-whitespace character (`\S`,
+  -- `decisionNoteRefusal`); this backstop refuses notes made only of spaces,
+  -- tabs and line feeds. The second argument of TRIM is a literal line feed,
+  -- space and tab (the string runs over the line break, so no whitespace
+  -- trails a line); TRIM(X, Y) is SQLite's and Postgres's alike (D56).
+  CHECK (state <> 'declined' OR (decision_note IS NOT NULL AND TRIM(decision_note, '
+ 	') <> '')),
   -- The replacement is hidden only once closed (deleting the root withdraws first).
   CHECK (replacement IS NOT NULL OR state <> 'open'),
   -- A confirmed target: all three or none, only when accepted, a non-empty span.
@@ -73,6 +86,8 @@ CREATE TABLE suggestions (
   CHECK ((target_version_id IS NULL) = (target_end IS NULL)),
   CHECK (target_version_id IS NULL OR state = 'accepted'),
   CHECK (target_start IS NULL OR (target_start >= 0 AND target_end > target_start)),
+  -- Text other than the quote only on a confirmed target (#218).
+  CHECK (target_text IS NULL OR target_version_id IS NOT NULL),
   -- A result exactly when accepted, and it is a version of this page.
   CHECK ((state = 'accepted') = (result_version_id IS NOT NULL)),
   -- The original version is a version of this page.
