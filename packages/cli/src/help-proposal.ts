@@ -39,10 +39,36 @@ the head you reviewed and --base the target's live version you compared
 with (ids, or their numbers); if either moved since, nothing is written.
 A conflict is refused: pull the merge (pull --merged --out <file>), resolve
 it, and accept with --file <file>, which publishes that file as it is
-instead of the server's merge. A --file that still has conflict marker
-lines (<<<<<<<, ======= or >>>>>>>) is refused (exit 2, reason
-conflict_markers) before the accept is sent. The new version also shows the
-head's images its body names.
+instead of the server's merge. A --file that still has this merge's
+marker lines (<<<<<<< target v<n>, ||||||| base v<n>, >>>>>>> proposal
+<this mp_> v<n>, any version numbers, so a file pulled before live moved
+on is caught too, or ======= after such a <<<<<<<) is refused (exit 2,
+reason conflict_markers) before the accept is sent; the reader's
+"Publish merge" refuses the same lines. Marker-like lines the page has of
+its own (<<<<<<< x, a setext =======, another proposal's >>>>>>> line)
+are text and publish as they are.
+The new version also shows the head's images its
+body names.
+
+Resolving a conflict, step by step:
+  1. show <mp_> --compare: note comparison.head.id and comparison.live.id;
+     comparison.conflicts lists each region (live, base and head lines).
+  2. pull <mp_> --merged --out <file>: the merge, one marker block per region:
+       <<<<<<< target v<live>
+       (the page's lines)
+       ||||||| base v<base>
+       (what both started from)
+       =======
+       (the proposal's lines)
+       >>>>>>> proposal <mp_> v<head>
+     Keep the lines you want in each block and delete the four marker lines.
+  3. accept <mp_> --head <head> --base <live> --file <file> [--title <t>].
+     stale_head or stale_base: the head or the page moved; start again at 1
+     with a fresh pull. A kind that changed on both sides can't be resolved
+     here: ask the fork's managers for a new head.
+To cancel, don't accept: pulling and editing the file change nothing on the
+server, and the file can simply be deleted. The proposal stays open, for
+you or another editor, until it is accepted, rejected or withdrawn.
 
 reject: close it without changing anything. withdraw: take it back (fork
 managers). Closed proposals can't be reopened; propose again instead.

@@ -42,6 +42,7 @@ describe("conflictMarkerLines", () => {
     expect(conflictMarkerLines("a\r\n>>>>>>> proposal\r\n")).toEqual([2]);
     expect(conflictMarkerLines("<<<<<<<\n")).toEqual([1]);
     expect(conflictMarkerLines("<<<<<<<< eight\n>>>>>>>x\n")).toEqual([]);
+    expect(conflictMarkerLines("<<<<<<< a\n||||||| base v1\n")).toEqual([1, 2]);
     expect([mergedFile("md"), mergedFile("html"), mergedFile("slides")]).toEqual([
       "merged.md",
       "merged.html",
@@ -65,8 +66,10 @@ describe("awiki proposal accept --file", () => {
     expect(err.code).toBe("invalid_argument");
     expect(err.details).toEqual({ field: "file", reason: "conflict_markers" });
     expect(err.message).toMatch(/lines \d+, \d+, \d+/);
-    // Half resolved: one marker left is still refused.
-    await writeFile(merged, "# Plan\n\none\n\ntwo, settled\n>>>>>>> proposal\n\nthree\n");
+    // Half resolved: one marker of this merge left is still refused.
+    const closer = /^>{7} proposal mp_\S+ v2$/m.exec(marked)?.[0];
+    expect(closer).toBe(`>>>>>>> proposal ${s.id} v2`);
+    await writeFile(merged, `# Plan\n\none\n\ntwo, settled\n${closer}\n\nthree\n`);
     expect((await accept(merged)).code).toBe(2);
     expect((await s.alice.j("proposal", "show", s.id)).proposal.state).toBe("open");
     expect((await s.alice.r("content", s.target, "--raw")).stdout).toContain("two, worse");

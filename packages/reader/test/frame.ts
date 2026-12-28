@@ -26,7 +26,9 @@ export const input: ShellInput = {
 };
 
 export type Call = { method: string; path: string; body: unknown };
-export type Answer = { status?: number; body?: unknown } | undefined;
+/** A JSON `body`, or a `text` body with its `headers` (e.g. a page's raw content). */
+export type Answer =
+  { status?: number; body?: unknown; text?: string; headers?: Record<string, string> } | undefined;
 
 const roots: HTMLElement[] = [];
 const realFetch = globalThis.fetch;
@@ -50,6 +52,7 @@ export function fakeApi(route: (c: Call) => Answer = () => undefined): Call[] {
     if (!call.path.startsWith("/notifications")) calls.push(call);
     const a = route(call) ?? { body: { items: [], next_cursor: null, unread: 0 } };
     const status = a.status ?? 200;
+    if (a.text !== undefined) return new Response(a.text, { status, headers: a.headers ?? {} });
     return new Response(status === 204 ? null : JSON.stringify(a.body), { status });
   }) as typeof fetch;
   return calls;
@@ -97,6 +100,22 @@ export async function mountApp(i: ShellInput = input) {
     });
   const last = (type: string) => sent.filter((m) => m.type === type).at(-1);
   return { root, sent, last, fromPage, button, click, key };
+}
+
+/**
+ * What the review view looks up besides the comparison: the proposal again
+ * (`GET /merge-proposals/{id}`) and version kinds (`GET /pages/{id}?version=`).
+ */
+export function proposalLookups(
+  proposal: { id: string },
+  kinds: Record<string, string> = {},
+): (c: Call) => Answer {
+  return (c) => {
+    if (c.path === `/merge-proposals/${proposal.id}`) return { body: proposal };
+    const v = /^\/pages\/[^/?]+\?version=([^&]+)$/.exec(c.path)?.[1];
+    if (v) return { body: { version: { id: v, kind: kinds[v] ?? "html" } } };
+    return undefined;
+  };
 }
 
 export async function write(root: HTMLElement, text: string) {

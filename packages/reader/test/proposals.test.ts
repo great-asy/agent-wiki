@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import type { ShellInput } from "../src/input.js";
-import { type Call, fakeApi, flush, input, mountApp, PAGE } from "./frame.js";
+import { type Call, fakeApi, flush, input, mountApp, PAGE, proposalLookups } from "./frame.js";
 
 const MP = "mp_5h7j9k1m3n5p";
 const EVIL = "<img src=x onerror=alert(1)>";
@@ -20,7 +20,7 @@ const fork: ShellInput = {
 const proposal = {
   id: MP,
   state: "open",
-  head: { id: "v_hhhhhhhhhhhh", number: 3, title: "Report" },
+  head: { id: "v_hhhhhhhhhhhh", number: 3, kind: "html", title: "Report" },
   base: { id: "v_base", number: 2 },
   proposed_by: bob,
   note: EVIL,
@@ -29,12 +29,13 @@ const proposal = {
 };
 const comparison = (status = "clean") => ({
   proposal: MP,
-  base: { id: "v_base", number: 2 },
+  base: { id: "v_base", number: 2, on: "target" },
   live: { id: "v_live", number: 4 },
   head: { id: "v_hhhhhhhhhhhh", number: 3 },
   status,
   changes: `--- base v2\n+++ head v3\n@@ -1 +1 @@\n-one\n+${EVIL}\n`,
   conflicts: [],
+  title: { merged: "Report", conflict: false },
 });
 
 function headers() {
@@ -106,7 +107,7 @@ describe("merge proposals in the page menu (D55, §7.10)", () => {
       if (c.path.endsWith("/compare")) return { body: comparison() };
       if (c.path.endsWith("/accept"))
         return { status: 201, body: { proposal, version: { number: 5 }, unchanged: false } };
-      return undefined;
+      return proposalLookups(proposal)(c);
     });
     const p = await mountApp();
     p.click("More");
@@ -128,14 +129,14 @@ describe("merge proposals in the page menu (D55, §7.10)", () => {
     expect(p.root.textContent).toContain("Accepted as version 5");
   });
 
-  it("can't accept a conflict here, but can reject it", async () => {
+  it("offers no plain Accept for a conflict, and can reject it", async () => {
     const calls = fakeApi((c) => {
       if (c.path.includes("/merge-proposals?"))
         return { body: { items: [proposal], next_cursor: null } };
       if (c.path.endsWith("/compare")) return { body: comparison("conflict") };
       if (c.path.endsWith("/reject"))
         return { body: { proposal: { ...proposal, state: "rejected" } } };
-      return undefined;
+      return proposalLookups(proposal)(c);
     });
     const p = await mountApp();
     p.click("More");
@@ -143,7 +144,11 @@ describe("merge proposals in the page menu (D55, §7.10)", () => {
     await flush();
     p.click(/^Bob: v3/);
     await flush();
-    expect(p.button("Accept").disabled).toBe(true);
+    // A conflict is accepted only through the resolver (proposals-resolve.test.ts).
+    expect(() => p.button("Accept")).toThrow();
+    // Nothing but the kind conflicts here (no regions, no title): nothing to resolve.
+    expect(p.root.textContent).toContain("Both sides changed what kind of page this is");
+    expect(() => p.button("Resolve conflicts")).toThrow();
     p.click("Reject");
     await flush();
     expect(calls.at(-1)).toMatchObject({

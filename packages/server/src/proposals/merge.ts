@@ -12,6 +12,7 @@ import {
   type MergeConflict,
   type MergeStatus,
   merge3,
+  proposalMarkerLabels,
   splitLines,
   unifiedDiff,
 } from "@awiki/core";
@@ -71,11 +72,13 @@ export async function mergeSides(ctx: Ctx, loaded: LoadedProposal): Promise<Merg
   return { base, live, head };
 }
 
-export const markerLabels = (s: MergeSides, proposalId: string) => ({
-  ours: `target v${s.live.number}`,
-  base: `base v${s.base.version.number}`,
-  theirs: `proposal ${proposalId} v${s.head.number}`,
-});
+/** Core's `proposalMarkerLabels`, which the reader checks the merge's markers against. */
+export const markerLabels = (s: MergeSides, proposalId: string) =>
+  proposalMarkerLabels(proposalId, {
+    live: s.live.number,
+    base: s.base.version.number,
+    head: s.head.number,
+  });
 
 export async function mergeNow(
   blobs: BlobStore,

@@ -7,8 +7,10 @@
  * Without `content` the server's merge is published (`unchanged`,
  * `fast_forward`, `clean`); a `conflict` is `409 merge_conflict` with a count.
  * With `content` (the reviewer's resolution) that body is published as it is;
- * the title and kind still merge as one-line fields. Tools to resolve a
- * conflict are #234.
+ * the title and kind still merge as one-line fields. A conflict is resolved
+ * from `compare`'s regions and `content?which=merged` (`splitMerge` /
+ * `resolveMerge` in core): region by region in the reader, or in a file with
+ * `awiki proposal pull --merged` and `accept --file`.
  */
 import { AwikiError, assetRefs, proposalDecideDenial, type VersionRef } from "@awiki/core";
 import { type BlobStore, sha256Hex } from "../blobs/index.js";
