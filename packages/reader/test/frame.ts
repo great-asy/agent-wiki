@@ -26,7 +26,9 @@ export const input: ShellInput = {
 };
 
 export type Call = { method: string; path: string; body: unknown };
-export type Answer = { status?: number; body?: unknown } | undefined;
+/** A JSON `body`, or a `text` body with its `headers` (e.g. a page's raw content). */
+export type Answer =
+  { status?: number; body?: unknown; text?: string; headers?: Record<string, string> } | undefined;
 
 const roots: HTMLElement[] = [];
 const realFetch = globalThis.fetch;
@@ -50,6 +52,7 @@ export function fakeApi(route: (c: Call) => Answer = () => undefined): Call[] {
     if (!call.path.startsWith("/notifications")) calls.push(call);
     const a = route(call) ?? { body: { items: [], next_cursor: null, unread: 0 } };
     const status = a.status ?? 200;
+    if (a.text !== undefined) return new Response(a.text, { status, headers: a.headers ?? {} });
     return new Response(status === 204 ? null : JSON.stringify(a.body), { status });
   }) as typeof fetch;
   return calls;

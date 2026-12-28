@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { ShellInput } from "../input.js";
 import { ApiError } from "./api.js";
 import {
+  type AcceptResult,
   accept,
   type Comparison,
   compare,
@@ -10,13 +11,15 @@ import {
   propose,
   reject,
 } from "./proposals-api.js";
+import { Resolve } from "./Resolve.js";
 
 /**
  * Merge proposals in the ⋯ menu (D55, §7.10). On a fork its managers propose
  * the version on screen; on the original its editors read the comparison and
- * accept or reject it. The same operations are `awiki proposal create`,
- * `show --compare`, `accept` and `reject` (hard rule 1); the server decides.
- * Notes and diffs are written by others and rendered as text.
+ * accept or reject it, resolving conflicts one region at a time (`Resolve`).
+ * The same operations are `awiki proposal create`, `show --compare`, `pull
+ * --merged`, `accept [--file] [--title]` and `reject` (hard rule 1); the server
+ * decides. Notes, diffs and bodies are written by others and rendered as text.
  */
 
 const say = (err: unknown) =>
@@ -112,7 +115,7 @@ export function ReviewPanel({ input }: { input: ShellInput }) {
     openProposals(input.page.id).then(setList, (err) => setError(say(err)));
   }, [input.page.id]);
 
-  if (open) return <Review proposal={open} back={() => setOpen(null)} />;
+  if (open) return <Review input={input} proposal={open} back={() => setOpen(null)} />;
   if (error) return <p class="awiki-share-error">{error}</p>;
   if (!list) return <p class="small">Loading…</p>;
   if (list.length === 0) return <p class="small">No open merge proposals.</p>;
@@ -129,21 +132,48 @@ export function ReviewPanel({ input }: { input: ShellInput }) {
   );
 }
 
-function Review({ proposal, back }: { proposal: Proposal; back: () => void }) {
+/** What accepting did, in a sentence. */
+const acceptedText = (out: AcceptResult) => {
+  const missing = out.missing_assets?.length
+    ? ` ${out.missing_assets.length} picture${out.missing_assets.length === 1 ? "" : "s"} it names can't be shown.`
+    : "";
+  return out.unchanged
+    ? "Accepted. The page already had these changes."
+    : `Accepted as version ${out.version?.number}. Reload to see it.${missing}`;
+};
+
+/** A comparison that is out of date: the page or the proposal moved, or it was decided. */
+const isStale = (err: unknown) =>
+  err instanceof ApiError &&
+  (err.reason === "stale_base" || err.reason === "stale_head" || err.reason === "proposal_state");
+
+function Review({
+  input,
+  proposal,
+  back,
+}: {
+  input: ShellInput;
+  proposal: Proposal;
+  back: () => void;
+}) {
   type State =
     | { step: "loading" }
     | { step: "ready"; c: Comparison }
     | { step: "deciding"; c: Comparison }
     | { step: "decided"; text: string }
-    | { step: "failed"; text: string; c: Comparison | null };
+    | { step: "failed"; text: string; c: Comparison | null; stale: boolean };
   const [state, setState] = useState<State>({ step: "loading" });
+  const [round, setRound] = useState(0);
   const keyFor = useKeys();
+  // `round` asks for a fresh comparison.
   useEffect(() => {
+    setState({ step: "loading" });
     compare(proposal.id).then(
       (c) => setState({ step: "ready", c }),
-      (err) => setState({ step: "failed", text: say(err), c: null }),
+      (err) => setState({ step: "failed", text: say(err), c: null, stale: false }),
     );
-  }, [proposal.id]);
+  }, [proposal.id, round]);
+  const again = () => setRound((r) => r + 1);
 
   const decide = async (c: Comparison, how: "accept" | "reject") => {
     setState({ step: "deciding", c });
@@ -153,16 +183,10 @@ function Review({ proposal, back }: { proposal: Proposal; back: () => void }) {
         await reject(c, k);
         setState({ step: "decided", text: "Rejected. The proposer is told." });
       } else {
-        const out = await accept(c, k);
-        setState({
-          step: "decided",
-          text: out.unchanged
-            ? "Accepted. The page already had these changes."
-            : `Accepted as version ${out.version?.number}. Reload to see it.`,
-        });
+        setState({ step: "decided", text: acceptedText(await accept(c, k)) });
       }
     } catch (err) {
-      setState({ step: "failed", text: say(err), c });
+      setState({ step: "failed", text: say(err), c, stale: isStale(err) });
     }
   };
 
@@ -187,16 +211,32 @@ function Review({ proposal, back }: { proposal: Proposal; back: () => void }) {
       )}
       {state.step === "decided" && <p aria-live="polite">{state.text}</p>}
       {state.step === "failed" && <p class="awiki-share-error">{state.text}</p>}
-      {c && state.step !== "decided" && (
+      {state.step === "failed" && state.stale && (
+        <button type="button" class="big" onClick={again}>
+          Compare again
+        </button>
+      )}
+      {c && state.step !== "decided" && !(state.step === "failed" && state.stale) && (
         <>
-          <button
-            type="button"
-            class="big primary"
-            disabled={state.step === "deciding" || c.status === "conflict"}
-            onClick={() => void decide(c, "accept")}
-          >
-            Accept
-          </button>
+          {c.status === "conflict" ? (
+            <Resolve
+              c={c}
+              titles={{ page: input.page.title, head: proposal.head.title }}
+              file={input.version.kind === "md" ? "merged.md" : "merged.html"}
+              keyFor={keyFor}
+              onAccepted={(out) => setState({ step: "decided", text: acceptedText(out) })}
+              again={again}
+            />
+          ) : (
+            <button
+              type="button"
+              class="big primary"
+              disabled={state.step === "deciding"}
+              onClick={() => void decide(c, "accept")}
+            >
+              Accept
+            </button>
+          )}
           <button
             type="button"
             class="big"
@@ -215,6 +255,6 @@ const STATUS: Record<Comparison["status"], string> = {
   fast_forward: "Nothing changed here since the fork: accepting publishes the proposed version.",
   clean: "Both sides changed, without overlapping: accepting publishes the merge.",
   conflict:
-    "Both sides changed the same lines, so it can't be accepted here. Ask the proposer to merge this page's changes first.",
+    "Both sides changed the same lines: choose what to keep in each conflict below, then publish the merge.",
   unchanged: "This page already has these changes.",
 };

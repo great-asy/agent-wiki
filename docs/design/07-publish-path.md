@@ -171,4 +171,6 @@ accept(actor, proposal, { head, base_version, content? }):
   COMMIT
 ```
 
+- **Resolving a conflict** (#234) needs no route of its own: `compare` lists the regions (each side's lines) and `content?which=merged` is the same merge with diff3 markers, made from the live version and head its headers name. `splitMerge` in `core/diff/regions.ts` finds the regions in the merge by those lines, not by marker-looking lines alone, and `resolveMerge` puts a body together from one pick per region (this page's, the proposal's, both, or written text). The reader's review view resolves region by region this way, with a title field when both sides changed the title, and accepts with `content` (and `title`); the CLI path is `awiki proposal pull --merged`, edit, `accept --file [--title]`. Either way the body is published as it is, onto the live version and head that were compared (`stale_base` / `stale_head` otherwise: compare again). A kind changed on both sides can't be resolved by the reviewer.
+
 Deleting a fork withdraws its open proposal; purging either page removes its lineage rows and proposals (§18.4). An accepted proposal is kept until then, so a reviewer who kept its id learns, at least 30 days after the fork was deleted, that the fork is gone for good, and nothing else about it (D55).

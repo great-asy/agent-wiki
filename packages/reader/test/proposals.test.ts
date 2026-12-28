@@ -35,6 +35,7 @@ const comparison = (status = "clean") => ({
   status,
   changes: `--- base v2\n+++ head v3\n@@ -1 +1 @@\n-one\n+${EVIL}\n`,
   conflicts: [],
+  title: { merged: "Report", conflict: false },
 });
 
 function headers() {
@@ -128,7 +129,7 @@ describe("merge proposals in the page menu (D55, §7.10)", () => {
     expect(p.root.textContent).toContain("Accepted as version 5");
   });
 
-  it("can't accept a conflict here, but can reject it", async () => {
+  it("offers no plain Accept for a conflict, and can reject it", async () => {
     const calls = fakeApi((c) => {
       if (c.path.includes("/merge-proposals?"))
         return { body: { items: [proposal], next_cursor: null } };
@@ -143,7 +144,8 @@ describe("merge proposals in the page menu (D55, §7.10)", () => {
     await flush();
     p.click(/^Bob: v3/);
     await flush();
-    expect(p.button("Accept").disabled).toBe(true);
+    // A conflict is accepted only through the resolver (proposals-resolve.test.ts).
+    expect(() => p.button("Accept")).toThrow();
     p.click("Reject");
     await flush();
     expect(calls.at(-1)).toMatchObject({

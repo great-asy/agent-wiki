@@ -51,6 +51,59 @@
   font-size: 12px;
   white-space: pre;
 }
+/* Resolving a conflicting merge proposal, one region at a time. */
+.awiki-more-menu .awiki-resolve {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.awiki-more-menu .awiki-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--awiki-line);
+  border-radius: 8px;
+}
+.awiki-more-menu .awiki-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.awiki-more-menu .awiki-sides > div {
+  min-width: 0;
+}
+.awiki-more-menu .awiki-sides .awiki-diff,
+.awiki-more-menu .awiki-conflict .awiki-diff {
+  max-height: 20vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.awiki-more-menu .awiki-context {
+  color: var(--awiki-muted);
+}
+.awiki-more-menu .awiki-empty {
+  color: var(--awiki-muted);
+  font-style: italic;
+}
+.awiki-more-menu .awiki-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.awiki-more-menu .awiki-conflict textarea,
+.awiki-more-menu .awiki-conflict input[type="text"] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  font: inherit;
+}
+.awiki-more-menu .awiki-conflict textarea {
+  min-height: 80px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
 .awiki-more-menu .item {
   all: unset;
   display: flex;
@@ -250,4 +303,9 @@
     animation: none;
     opacity: 0.5;
   }
+}
+
+/* After .awiki-seg: a chosen pick in a conflict region. */
+.awiki-more-menu .awiki-picks button[aria-pressed="true"] {
+  outline: 2px solid var(--awiki-fg);
 }

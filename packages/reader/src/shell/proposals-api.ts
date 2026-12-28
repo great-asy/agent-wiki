@@ -1,9 +1,9 @@
-import { call } from "./api.js";
+import { ApiError, apiError, call } from "./api.js";
 
 /**
- * Merge proposal calls the shell makes (D55, §7.10). Notes, titles and diffs
- * are written by people: render them as text only. The server checks every
- * permission again; these only decide what to offer.
+ * Merge proposal calls the shell makes (D55, §7.10). Notes, titles, diffs and
+ * bodies are written by people: render them as text only. The server checks
+ * every permission again; these only decide what to offer.
  */
 export interface Proposal {
   id: string;
@@ -16,6 +16,12 @@ export interface Proposal {
   created_at: number;
 }
 
+/** One side of a conflict region (`MergeConflictSide`): 1-based start, lines without terminators. */
+export interface ConflictSide {
+  start: number;
+  lines: string[];
+}
+
 export interface Comparison {
   proposal: string;
   base: { id: string; number: number };
@@ -23,7 +29,8 @@ export interface Comparison {
   head: { id: string; number: number };
   status: "fast_forward" | "clean" | "conflict" | "unchanged";
   changes: string;
-  conflicts: unknown[];
+  conflicts: { base: ConflictSide; live: ConflictSide; head: ConflictSide }[];
+  title: { merged: string | null; conflict: boolean };
 }
 
 const enc = encodeURIComponent;
@@ -53,12 +60,54 @@ export function compare(id: string): Promise<Comparison> {
   return call("GET", `/merge-proposals/${enc(id)}/compare`);
 }
 
-/** Accepts exactly the head and live version that were reviewed (stale_head / stale_base otherwise). */
-export function accept(c: Comparison, k: string) {
-  return call<{ proposal: Proposal; version: { number: number } | null; unchanged: boolean }>(
+/**
+ * The three-way merge with diff3 markers (`content?which=merged`, what `awiki
+ * proposal pull --merged` saves), with the head and live version it was made
+ * from (its headers), so it can be checked against the comparison it is
+ * resolved with.
+ */
+export async function mergedContent(
+  id: string,
+): Promise<{ text: string; head: string | null; live: string | null }> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1/merge-proposals/${enc(id)}/content?which=merged`, {
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ApiError("network", "Couldn't reach the server. Check your connection.", null);
+  }
+  if (!res.ok)
+    throw apiError(res.status, (await res.json().catch(() => null)) as Record<string, unknown>);
+  return {
+    text: await res.text(),
+    head: res.headers.get("X-Awiki-Version"),
+    live: res.headers.get("X-Awiki-Live-Version"),
+  };
+}
+
+export interface AcceptResult {
+  proposal: Proposal;
+  version: { number: number } | null;
+  unchanged: boolean;
+  missing_assets?: string[];
+}
+
+/**
+ * Accepts exactly the head and live version that were reviewed (`stale_head`,
+ * `stale_base` otherwise). With `content`, that body (the reviewer's
+ * resolution) is published as it is; `title` settles a title both sides
+ * changed. The same as `awiki proposal accept --head --base [--file] [--title]`.
+ */
+export function accept(
+  c: Comparison,
+  k: string,
+  resolved: { content?: string; title?: string } = {},
+) {
+  return call<AcceptResult>(
     "POST",
     `/merge-proposals/${enc(c.proposal)}/accept`,
-    { head: c.head.id, base_version: c.live.id },
+    { head: c.head.id, base_version: c.live.id, ...resolved },
     key(k),
   );
 }

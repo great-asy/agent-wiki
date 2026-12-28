@@ -10,9 +10,23 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly hint: string | null,
+    /** `details.reason` of the error, when it has one (e.g. `stale_base`). */
+    readonly reason: string | null = null,
   ) {
     super(message);
   }
+}
+
+/** The `ApiError` for a failed answer (`status`, and its JSON body if it had one). */
+export function apiError(status: number, data: Record<string, unknown> | null): ApiError {
+  const e = (data?.error ?? {}) as Record<string, unknown>;
+  const details = (e.details ?? {}) as Record<string, unknown>;
+  return new ApiError(
+    typeof e.code === "string" ? e.code : "internal",
+    typeof e.message === "string" ? e.message : `Request failed (${status}).`,
+    typeof e.hint === "string" ? e.hint : null,
+    typeof details.reason === "string" ? details.reason : null,
+  );
 }
 
 export interface Grant {
@@ -44,14 +58,7 @@ export async function call<T>(
   }
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!res.ok) {
-    const e = (data?.error ?? {}) as Record<string, unknown>;
-    throw new ApiError(
-      typeof e.code === "string" ? e.code : "internal",
-      typeof e.message === "string" ? e.message : `Request failed (${res.status}).`,
-      typeof e.hint === "string" ? e.hint : null,
-    );
-  }
+  if (!res.ok) throw apiError(res.status, data);
   return data as T;
 }
 

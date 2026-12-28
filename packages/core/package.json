@@ -15,6 +15,10 @@
     "./find-text": {
       "types": "./dist/find-text.d.ts",
       "default": "./dist/find-text.js"
+    },
+    "./merge-regions": {
+      "types": "./dist/diff/regions.d.ts",
+      "default": "./dist/diff/regions.js"
     }
   },
   "scripts": {
