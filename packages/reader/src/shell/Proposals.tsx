@@ -6,6 +6,11 @@ import {
   accept,
   type Comparison,
   compare,
+  getProposal,
+  kindConflict,
+  type MergeKinds,
+  mergedFile,
+  mergeKinds,
   openProposals,
   type Proposal,
   propose,
@@ -149,7 +154,7 @@ const isStale = (err: unknown) =>
 
 function Review({
   input,
-  proposal,
+  proposal: listed,
   back,
 }: {
   input: ShellInput;
@@ -164,15 +169,24 @@ function Review({
     | { step: "failed"; text: string; c: Comparison | null; stale: boolean };
   const [state, setState] = useState<State>({ step: "loading" });
   const [round, setRound] = useState(0);
+  // The proposal as of the last comparison: its head (and title) may have moved.
+  const [proposal, setProposal] = useState(listed);
+  const [kinds, setKinds] = useState<MergeKinds | null>(null);
+  const [resolving, setResolving] = useState(false);
   const keyFor = useKeys();
-  // `round` asks for a fresh comparison.
+  const pageId = input.page.id;
+  // `round` asks for a fresh comparison, and the proposal again with it.
   useEffect(() => {
     setState({ step: "loading" });
-    compare(proposal.id).then(
-      (c) => setState({ step: "ready", c }),
-      (err) => setState({ step: "failed", text: say(err), c: null, stale: false }),
-    );
-  }, [proposal.id, round]);
+    setResolving(false);
+    (async () => {
+      const [c, p] = await Promise.all([compare(listed.id), getProposal(listed.id)]);
+      const k = await mergeKinds(pageId, c, p);
+      setProposal(p);
+      setKinds(k);
+      setState({ step: "ready", c });
+    })().catch((err) => setState({ step: "failed", text: say(err), c: null, stale: false }));
+  }, [listed.id, pageId, round]);
   const again = () => setRound((r) => r + 1);
 
   const decide = async (c: Comparison, how: "accept" | "reject") => {
@@ -191,6 +205,14 @@ function Review({
   };
 
   const c = "c" in state ? state.c : null;
+  // A kind both sides changed can't be resolved by the reviewer (D55), here or with
+  // --file: the server refuses it. Known from the kinds, or when nothing else conflicts.
+  const kindBlocked =
+    c?.status === "conflict" &&
+    ((kinds !== null && kindConflict(kinds) === true) ||
+      (c.conflicts.length === 0 && !c.title.conflict));
+  // The merged file is named after the live kind, as the server's `next` names it.
+  const file = mergedFile(kinds?.live ?? input.version.kind ?? "html");
   return (
     <div class="pdf awiki-review">
       <button type="button" class="item" onClick={back}>
@@ -218,15 +240,50 @@ function Review({
       )}
       {c && state.step !== "decided" && !(state.step === "failed" && state.stale) && (
         <>
-          {c.status === "conflict" ? (
+          {c.status === "conflict" && kindBlocked ? (
+            <div class="awiki-resolve">
+              <p class="awiki-share-error">
+                Both sides changed what kind of page this is
+                {kinds && kinds.base !== null
+                  ? ` (from ${kinds.base}: this page is ${kinds.live} now, the proposal ${kinds.head})`
+                  : ""}
+                . That can't be resolved here or with the CLI: ask the fork's managers to merge this
+                page's changes into a new version of their copy and propose it, then compare again.
+              </p>
+              <button type="button" class="big" onClick={again}>
+                Compare again
+              </button>
+            </div>
+          ) : c.status === "conflict" && resolving ? (
             <Resolve
               c={c}
+              pageId={input.page.id}
               titles={{ page: input.page.title, head: proposal.head.title }}
-              file={input.version.kind === "md" ? "merged.md" : "merged.html"}
+              file={file}
               keyFor={keyFor}
               onAccepted={(out) => setState({ step: "decided", text: acceptedText(out) })}
               again={again}
+              cancel={() => setResolving(false)}
             />
+          ) : c.status === "conflict" ? (
+            <>
+              {kinds && kindConflict(kinds) === null && (
+                <p class="small">
+                  The proposal changes what kind of page this is ({kinds.live} here, {kinds.head} in
+                  the proposal). If this page's kind changed too since the fork, publishing is
+                  refused.
+                </p>
+              )}
+              <p class="small">
+                Or resolve with the CLI:{" "}
+                <code>
+                  awiki proposal pull {c.proposal} --merged --out {file}
+                </code>
+              </p>
+              <button type="button" class="big primary" onClick={() => setResolving(true)}>
+                Resolve conflicts
+              </button>
+            </>
           ) : (
             <button
               type="button"

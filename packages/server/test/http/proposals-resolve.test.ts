@@ -1,8 +1,7 @@
-import { type ConflictPick, resolveMerge, splitMerge } from "@awiki/core";
 import { describe, expect, it } from "vitest";
 import { ENGINES } from "../store/harness.js";
 import { useProposals } from "./proposals-helpers.js";
-import type { SharingPerson } from "./sharing-helpers.js";
+import { useResolve } from "./proposals-resolve-helpers.js";
 
 // Resolving a three-way conflict region by region and publishing it (#234,
 // §7.10, D55): the reader's path, run against the real server. `compare`'s
@@ -17,8 +16,7 @@ const TARGET = "<h1>Plan</h1>\n<p>one, target</p>\n<p>two</p>\n<p>three, target<
 for (const engine of ENGINES) {
   describe(`resolving a conflicting proposal on ${engine.name}`, () => {
     const fx = useProposals(engine);
-    const { ok, proposed, propose, accept, compare, content, live, publishAgain, person, grant } =
-      fx;
+    const { ok, proposed, propose, accept, compare, live, publishAgain, person, grant } = fx;
 
     /** Bob's proposal of FORKED, with Alice's target at TARGET: two conflict regions. */
     async function conflicting(o: { forkTitle?: string; targetTitle?: string } = {}) {
@@ -36,27 +34,11 @@ for (const engine of ENGINES) {
     }
 
     /** The reader's resolution: compare, the merge, split into regions, picks. */
-    async function resolve(p: SharingPerson, mp: string, picks: ConflictPick[]) {
-      const cmp = ok(await compare(p, mp));
-      const merged = await content(p, mp, "?which=merged");
-      expect(merged.status).toBe(200);
-      expect(merged.headers.get("X-Awiki-Version")).toBe(cmp.head.id);
-      expect(merged.headers.get("X-Awiki-Live-Version")).toBe(cmp.live.id);
-      const parts = splitMerge(
-        merged.text,
-        cmp.conflicts.map((r: Record<string, { lines: string[] }>) => ({
-          ours: r.live?.lines ?? [],
-          base: r.base?.lines ?? [],
-          theirs: r.head?.lines ?? [],
-        })),
-      );
-      expect(parts).not.toBeNull();
-      return { cmp, body: resolveMerge(parts ?? [], picks) as string };
-    }
+    const { resolve } = useResolve(fx);
 
     it("finds compare's regions in the merge and publishes the picks, naming neither the fork nor the proposer", async () => {
       const p = await conflicting();
-      const { cmp, body } = await resolve(p.alice, p.mp, ["theirs", "ours"]);
+      const { cmp, body } = await resolve(p.alice, p.mp, p.target, ["theirs", "ours"]);
       expect(cmp.status).toBe("conflict");
       expect(cmp.conflicts).toHaveLength(2);
       expect(body).toBe(
@@ -107,7 +89,7 @@ for (const engine of ENGINES) {
 
     it("keeps the reviewer's resolution when the same fork proposes again", async () => {
       const p = await conflicting();
-      const { cmp, body } = await resolve(p.alice, p.mp, ["ours", "theirs"]);
+      const { cmp, body } = await resolve(p.alice, p.mp, p.target, ["ours", "theirs"]);
       ok(
         await accept(p.alice, p.mp, {
           head: cmp.head.id,
@@ -132,7 +114,7 @@ for (const engine of ENGINES) {
 
     it("refuses a resolution made on a live version or head that moved since, writing nothing", async () => {
       const p = await conflicting();
-      const { cmp, body } = await resolve(p.alice, p.mp, ["theirs", "theirs"]);
+      const { cmp, body } = await resolve(p.alice, p.mp, p.target, ["theirs", "theirs"]);
       // The target moves after the reviewer compared.
       const moved = await publishAgain(p.alice, p.target, `${TARGET}<p>later</p>\n`);
       const stale = await accept(p.alice, p.mp, {
@@ -149,7 +131,7 @@ for (const engine of ENGINES) {
       expect(ok(await fx.show(p.alice, p.mp)).state).toBe("open");
 
       // The head moves after the reviewer compared again.
-      const again = await resolve(p.alice, p.mp, ["theirs", "theirs"]);
+      const again = await resolve(p.alice, p.mp, p.target, ["theirs", "theirs"]);
       await publishAgain(p.bob, p.fork, `${FORKED}<p>more</p>\n`);
       ok(
         await p.bob.as("PATCH", `/api/v1/merge-proposals/${p.mp}`, {
@@ -172,8 +154,8 @@ for (const engine of ENGINES) {
       await grant(p.alice, p.target, dave, "edit");
       const [x, y] = await Promise.all([
         // Two different resolutions, neither the live body (that would be `unchanged`).
-        resolve(p.alice, p.mp, ["ours", "theirs"]),
-        resolve(dave, p.mp, ["theirs", "ours"]),
+        resolve(p.alice, p.mp, p.target, ["ours", "theirs"]),
+        resolve(dave, p.mp, p.target, ["theirs", "ours"]),
       ]);
       const before = (await live(p.alice, p.target)).number;
       const answers = await Promise.all([
@@ -196,7 +178,7 @@ for (const engine of ENGINES) {
 
     it("needs a title when both sides changed it, besides the resolved body", async () => {
       const p = await conflicting({ forkTitle: "Plan (fork)", targetTitle: "Plan (target)" });
-      const { cmp, body } = await resolve(p.alice, p.mp, ["theirs", "theirs"]);
+      const { cmp, body } = await resolve(p.alice, p.mp, p.target, ["theirs", "theirs"]);
       expect(cmp.title).toEqual({ merged: null, conflict: true });
       const noTitle = await accept(p.alice, p.mp, {
         head: cmp.head.id,

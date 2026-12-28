@@ -56,9 +56,15 @@ test.afterAll(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
+/** Screenshots of the resolver, kept for review: `test-results/merge-resolve/<name>.png`. */
+const SHOTS = join(process.cwd(), "test-results", "merge-resolve");
 const shot = async (page: Page, name: string) => {
-  if (process.env.AWIKI_E2E_SHOTS)
-    await page.screenshot({ path: `${process.env.AWIKI_E2E_SHOTS}/${name}.png` });
+  await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+  await page.locator(".awiki-more-menu").screenshot({ path: join(SHOTS, `${name}-menu.png`) });
+  // The menu scrolls: the merged text preview on its own (scrolled into view).
+  await page
+    .getByRole("region", { name: "Merged text" })
+    .screenshot({ path: join(SHOTS, `${name}-preview.png`) });
 };
 
 async function signedIn(browser: Browser, handle: string) {
@@ -121,23 +127,34 @@ test("an editor resolves a conflicting proposal region by region and publishes i
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("button", { name: "Merge proposals" }).click();
   await page.getByRole("button", { name: /^Bob: v2 on v1/ }).click();
+  await page.getByRole("button", { name: "Resolve conflicts" }).click();
 
   const one = page.getByRole("region", { name: "Conflict 1 of 2" });
   const two = page.getByRole("region", { name: "Conflict 2 of 2" });
   await expect(one).toContainText("<p>one, target</p>");
   await expect(one).toContainText("<p>one, fork</p>");
   await expect(two).toContainText("<p>three, fork</p>");
+  // The whole merged text: clean runs apart from the (unresolved) conflicts.
+  const preview = page.getByRole("region", { name: "Merged text" });
+  await expect(preview.locator('[data-part="clean"]')).toHaveText([
+    "<h1>Plan</h1>",
+    "<p>two</p>",
+    "<p>four</p>",
+  ]);
+  await expect(preview.locator('[data-part="conflict"][data-resolved="no"]')).toHaveCount(2);
   // Nothing of the fork but the head: not its address or id.
   await expect(page.locator(".awiki-more-menu")).not.toContainText(forkId);
   const publish = page.getByRole("button", { name: "Resolve 2 more to publish" });
   await expect(publish).toBeDisabled();
-  await shot(page, "merge-resolve-start");
+  await shot(page, "start");
 
   await one.getByRole("button", { name: "Take the proposal's" }).click();
   await expect(one).toContainText("taking the proposal's");
   await two.getByRole("button", { name: "Edit" }).click();
   await two.getByLabel("Text for conflict 2").fill("<p>three, settled</p>");
-  await shot(page, "merge-resolve-picked");
+  await expect(preview.locator('[data-part="conflict"][data-resolved="yes"]')).toHaveCount(2);
+  await expect(preview).toContainText("<p>three, settled</p>");
+  await shot(page, "picked");
   await page.getByRole("button", { name: "Publish merge" }).click();
   await expect(page.locator(".awiki-more-menu")).toContainText("Accepted as version 3");
 
@@ -187,6 +204,7 @@ test("a resolution made on a live version that moved since is refused; comparing
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("button", { name: "Merge proposals" }).click();
   await page.getByRole("button", { name: /^Bob: v2/ }).click();
+  await page.getByRole("button", { name: "Resolve conflicts" }).click();
   const one = page.getByRole("region", { name: "Conflict 1 of 2" });
   await one.getByRole("button", { name: "Keep this page's" }).click();
   await page
@@ -207,8 +225,64 @@ test("a resolution made on a live version that moved since is refused; comparing
   expect(shown.page.live.number).toBe(3);
 
   await page.getByRole("button", { name: "Compare again" }).click();
+  await page.getByRole("button", { name: "Resolve conflicts" }).click();
   await expect(page.getByRole("button", { name: "Resolve 2 more to publish" })).toBeDisabled();
   await expect(page.getByRole("region", { name: "Conflict 1 of 2" })).toContainText("not resolved");
+  await alice.ctx.close();
+  await bob.ctx.close();
+});
+
+test("discarding a resolution sends nothing and leaves the proposal open", async ({ browser }) => {
+  const alice = await signedIn(browser, "alice");
+  const bob = await signedIn(browser, "bob");
+  const made = await alice.api("POST", "/pages", { title: "Draft", content: SOURCE }, 201);
+  const target = made.page.id as string;
+  await alice.api("PUT", `/pages/${target}/grants/bob`, { scope: "read" });
+  const fork = await bob.api("POST", `/pages/${target}/forks`, {}, 201);
+  await bob.api(
+    "POST",
+    `/pages/${fork.page.id}/versions`,
+    { content: FORKED, base_version: fork.version.id },
+    201,
+  );
+  const mp = await bob.api("POST", `/pages/${fork.page.id}/merge-proposals`, {}, 201);
+  await alice.api(
+    "POST",
+    `/pages/${target}/versions`,
+    { content: TARGET, base_version: made.version.id },
+    201,
+  );
+
+  const page = alice.page;
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() !== "GET" && r.url().includes("/api/v1/")) writes.push(r.url());
+  });
+  await page.goto(`${app}/p/${target}`);
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("button", { name: "Merge proposals" }).click();
+  await page.getByRole("button", { name: /^Bob: v2/ }).click();
+  await page.getByRole("button", { name: "Resolve conflicts" }).click();
+  await page
+    .getByRole("region", { name: "Conflict 1 of 2" })
+    .getByRole("button", { name: "Take the proposal's" })
+    .click();
+  await page
+    .getByRole("region", { name: "Conflict 2 of 2" })
+    .getByRole("button", { name: "Both" })
+    .click();
+  await expect(page.getByRole("button", { name: "Publish merge" })).toBeEnabled();
+  await page.getByRole("button", { name: "Discard and go back" }).click();
+  await expect(page.getByRole("region", { name: "Conflict 1 of 2" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Resolve conflicts" })).toBeVisible();
+
+  // Opening it again starts from nothing; nothing was written.
+  await page.getByRole("button", { name: "Resolve conflicts" }).click();
+  await expect(page.getByRole("button", { name: "Resolve 2 more to publish" })).toBeDisabled();
+  expect(writes.filter((u) => u.includes("/merge-proposals/"))).toEqual([]);
+  const shown = await alice.api("GET", `/pages/${target}`);
+  expect(shown.page.live.number).toBe(2);
+  expect(await alice.api("GET", `/merge-proposals/${mp.id}`)).toMatchObject({ state: "open" });
   await alice.ctx.close();
   await bob.ctx.close();
 });

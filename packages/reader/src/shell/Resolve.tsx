@@ -1,22 +1,34 @@
 import {
   type ConflictPick,
+  conflictMarkerLines,
   type MergePart,
+  markerLinesText,
   pickText,
+  proposalMarkerLabels,
   resolveMerge,
   splitMerge,
 } from "@awiki/core/merge-regions";
 import { useEffect, useState } from "preact/hooks";
 import { ApiError } from "./api.js";
-import { type AcceptResult, accept, type Comparison, mergedContent } from "./proposals-api.js";
+import {
+  type AcceptResult,
+  accept,
+  bodyEnds,
+  type Comparison,
+  mergedContent,
+} from "./proposals-api.js";
 
 /**
  * Resolving a conflicting merge proposal in the review view (§7.10, D55), one
  * region at a time: keep this page's lines, take the proposal's, both, or
- * write them. The result is accepted with `content` (and `title` when both
- * sides changed it), exactly what `awiki proposal pull --merged` then `accept
- * --file [--title]` does (hard rule 1). The server publishes it as it is, onto
- * the live version and head that were compared, or answers `stale_base` /
- * `stale_head`. Every side is text written by others: rendered as text only.
+ * write them, with the whole merged text previewed as it will be published.
+ * The result is accepted with `content` (and `title` when both sides changed
+ * it), exactly what `awiki proposal pull --merged` then `accept --file
+ * [--title]` does (hard rule 1), refused like `--file` while it still has
+ * conflict marker lines (`conflictMarkerLines`, core). The server publishes it
+ * as it is, onto the live version and head that were compared, or answers
+ * `stale_base` / `stale_head`. "Discard" drops every choice without sending
+ * anything. Every side is text written by others: rendered as text only.
  */
 
 type Conflict = Extract<MergePart, { kind: "conflict" }>;
@@ -120,8 +132,55 @@ function Region(props: {
   );
 }
 
+/**
+ * The whole merged text as it stands: the clean runs as they will be
+ * published, each conflict as its pick or, while unresolved, both sides.
+ */
+function Preview(props: { parts: MergePart[]; picks: (ConflictPick | null)[] }) {
+  let i = -1;
+  return (
+    <section class="awiki-merge-preview" aria-label="Merged text">
+      <p class="small">
+        <strong>Merged text</strong>: what publishing gives, conflicts marked.
+      </p>
+      {props.parts.map((part, at) => {
+        if (part.kind === "clean")
+          return (
+            <pre key={at} class="awiki-diff awiki-merge-clean" data-part="clean">
+              {part.text}
+            </pre>
+          );
+        i++;
+        const pick = props.picks[i] ?? null;
+        return (
+          <div
+            key={at}
+            class="awiki-merge-region"
+            data-part="conflict"
+            data-resolved={pick ? "yes" : "no"}
+          >
+            <p class="small">
+              Conflict {i + 1}: {said(pick)}
+            </p>
+            {pick ? (
+              <Lines text={pickText(part, pick)} />
+            ) : (
+              <>
+                <Lines text={part.ours} />
+                <Lines text={part.theirs} />
+              </>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 export function Resolve(props: {
   c: Comparison;
+  /** The target (the page on screen), whose live version is `c.live`. */
+  pageId: string;
   /** The page's title now, and the head's, for a title both sides changed. */
   titles: { page: string; head: string | null };
   /** The file name the CLI path suggests (`merged.md` or `merged.html`, as the server's `next`). */
@@ -130,6 +189,8 @@ export function Resolve(props: {
   onAccepted: (out: AcceptResult) => void;
   /** Compare again (after `stale_base` / `stale_head`, or a merge that changed while loading). */
   again: () => void;
+  /** Drop every choice and go back to the proposal; nothing is sent. */
+  cancel: () => void;
 }) {
   const { c, titles } = props;
   type Load =
@@ -142,42 +203,46 @@ export function Resolve(props: {
 
   useEffect(() => {
     setLoad({ step: "loading" });
-    mergedContent(c.proposal).then(
-      (m) => {
-        // Resolve only the merge this comparison describes.
-        const same = m.head === c.head.id && m.live === c.live.id;
-        const parts = same
-          ? splitMerge(
-              m.text,
-              c.conflicts.map((r) => ({
-                ours: r.live.lines,
-                base: r.base.lines,
-                theirs: r.head.lines,
-              })),
-            )
-          : null;
-        if (!parts) {
-          setLoad({
-            step: "offline",
-            text: same
-              ? "This merge can't be resolved here. Resolve it with the CLI (below)."
-              : "The page or the proposal changed while loading. Compare again.",
-          });
-          return;
-        }
-        setPicks(parts.filter((p) => p.kind === "conflict").map(() => null));
-        setLoad({ step: "ready", parts });
-      },
-      (err) =>
-        setLoad({
-          step: "offline",
-          text: err instanceof ApiError ? err.message : "Something went wrong. Try again.",
-        }),
+    const offline = (text: string) => setLoad({ step: "offline", text });
+    const changed = "The page or the proposal changed while loading. Compare again.";
+    const expected = c.conflicts.map((r) => ({
+      ours: r.live.lines,
+      base: r.base.lines,
+      theirs: r.head.lines,
+    }));
+    const labels = proposalMarkerLabels(c.proposal, {
+      live: c.live.number,
+      base: c.base.number,
+      head: c.head.number,
+    });
+    (async () => {
+      const m = await mergedContent(c.proposal);
+      // Resolve only the merge this comparison describes.
+      if (m.head !== c.head.id || m.live !== c.live.id) return offline(changed);
+      let parts = splitMerge(m.text, expected, { labels });
+      if (!parts)
+        return offline("This merge can't be resolved here. Resolve it with the CLI (below).");
+      if (parts.at(-1)?.kind === "conflict") {
+        // A conflict at the very end: put back a side's missing final line break as it was.
+        const ends = await bodyEnds(props.pageId, c);
+        if (!ends) return offline(changed);
+        parts = splitMerge(m.text, expected, { labels, ends });
+        if (!parts) return offline(changed);
+      }
+      setPicks(parts.filter((p) => p.kind === "conflict").map(() => null));
+      setLoad({ step: "ready", parts });
+    })().catch((err) =>
+      offline(err instanceof ApiError ? err.message : "Something went wrong. Try again."),
     );
   }, [c.proposal, c.head.id, c.live.id]);
 
   const cli = `awiki proposal pull ${c.proposal} --merged --out ${props.file}`;
   const acceptCli = `awiki proposal accept ${c.proposal} --head ${c.head.id} --base ${c.live.id} --file ${props.file}`;
+  const discard = (
+    <button type="button" class="big" disabled={sending} onClick={props.cancel}>
+      Discard and go back
+    </button>
+  );
   if (load.step === "loading") return <p class="small">Loading the merge…</p>;
   if (load.step === "offline")
     return (
@@ -189,6 +254,7 @@ export function Resolve(props: {
         <button type="button" class="big" onClick={props.again}>
           Compare again
         </button>
+        {discard}
       </div>
     );
 
@@ -197,10 +263,12 @@ export function Resolve(props: {
   const body = resolveMerge(parts, picks);
   const left = picks.filter((p) => p === null).length;
   const needTitle = c.title.conflict && title.trim() === "";
-  const ready = body !== null && !needTitle && !sending;
+  // The same refusal as `accept --file` (proposal-file.ts): no marker lines left.
+  const markers = body === null ? [] : conflictMarkerLines(body);
+  const ready = body !== null && !needTitle && markers.length === 0 && !sending;
 
   const publish = async () => {
-    if (body === null) return;
+    if (body === null || markers.length > 0) return;
     setSending(true);
     setError(null);
     const resolved = c.title.conflict ? { content: body, title: title.trim() } : { content: body };
@@ -216,10 +284,12 @@ export function Resolve(props: {
       setSending(false);
     }
   };
-  const stale =
+  // Out of date, or refused as it stands (a kind both sides changed): compare again.
+  const blocked =
     error?.reason === "stale_base" ||
     error?.reason === "stale_head" ||
-    error?.reason === "proposal_state";
+    error?.reason === "proposal_state" ||
+    error?.reason === "merge_conflict";
 
   let i = -1;
   return (
@@ -267,14 +337,15 @@ export function Resolve(props: {
           </label>
         </section>
       )}
-      {body !== null && (
-        <details>
-          <summary class="small">The merged text</summary>
-          <pre class="awiki-diff">{body}</pre>
-        </details>
+      <Preview parts={parts} picks={picks} />
+      {markers.length > 0 && (
+        <p class="awiki-share-error">
+          The merged text still has conflict marker lines ({markerLinesText(markers)}): remove them
+          before publishing.
+        </p>
       )}
       {error && <p class="awiki-share-error">{error.message}</p>}
-      {stale ? (
+      {blocked ? (
         <button type="button" class="big" onClick={props.again}>
           Compare again
         </button>
@@ -286,9 +357,12 @@ export function Resolve(props: {
               ? `Resolve ${left} more to publish`
               : needTitle
                 ? "Choose a title to publish"
-                : "Publish merge"}
+                : markers.length > 0
+                  ? "Remove the conflict markers to publish"
+                  : "Publish merge"}
         </button>
       )}
+      {discard}
     </div>
   );
 }

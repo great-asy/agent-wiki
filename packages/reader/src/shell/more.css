@@ -99,6 +99,33 @@
   margin-top: 4px;
   font: inherit;
 }
+/* The whole merged text: clean runs plain, conflicts boxed (dashed until resolved). */
+.awiki-more-menu .awiki-merge-preview {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--awiki-line);
+  border-radius: 8px;
+}
+.awiki-more-menu .awiki-merge-preview .awiki-diff {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.awiki-more-menu .awiki-merge-clean {
+  color: var(--awiki-muted);
+}
+.awiki-more-menu .awiki-merge-region {
+  margin: 4px 0;
+  padding: 4px 6px;
+  border: 2px solid var(--awiki-fg);
+  border-radius: 6px;
+}
+.awiki-more-menu .awiki-merge-region[data-resolved="no"] {
+  border-style: dashed;
+}
 .awiki-more-menu .awiki-conflict textarea {
   min-height: 80px;
   font-family: ui-monospace, monospace;

@@ -60,7 +60,8 @@ export const PROPOSAL_TOOLS: ToolDef[] = [
     title: "Get a proposal's head or merge",
     command: "proposal",
     prefix: ["pull"],
-    about: "The head's body, or with `merged` the merge with conflict markers. Use absolute paths.",
+    about:
+      "The head's body, or with `merged` the merge with conflict markers: one <<<<<<< target / ||||||| base / ======= / >>>>>>> proposal block per region of show_proposal's comparison.conflicts, in order. To resolve, keep the lines wanted in each block, delete the marker lines, then accept_proposal with `file`. Pulling changes nothing: to cancel, don't accept (delete the file). Use absolute paths.",
     positionals: [ID],
     omit: omitAllBut("merged", "out", "assets"),
     annotations: { destructiveHint: false },
@@ -81,7 +82,7 @@ export const PROPOSAL_TOOLS: ToolDef[] = [
     command: "proposal",
     prefix: ["accept"],
     about:
-      "Publishes the merge as a new version of the target, as the user. Pass the head and live version from show_proposal's comparison; `file` publishes a resolved body instead of the server's merge; a relative path is taken from this MCP server's working directory, so pass an absolute one. A `file` that still has conflict markers (<<<<<<< / ======= / >>>>>>> lines) is refused with field: file, reason: conflict_markers. Ask the user before accepting.",
+      "Publishes the merge as a new version of the target, as the user. Pass the head and live version from show_proposal's comparison; `file` publishes a resolved body instead of the server's merge; a relative path is taken from this MCP server's working directory, so pass an absolute one. A `file` that still has conflict markers (<<<<<<< / ======= / >>>>>>> lines) is refused with field: file, reason: conflict_markers, as the browser refuses it. stale_head or stale_base: compare and pull again. Ask the user before accepting; not accepting cancels, with nothing changed.",
     positionals: [ID],
     required: ["head", "base"],
     omit: omitAllBut("head", "base", "file", "title", "note"),

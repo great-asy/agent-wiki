@@ -102,6 +102,22 @@ export async function mountApp(i: ShellInput = input) {
   return { root, sent, last, fromPage, button, click, key };
 }
 
+/**
+ * What the review view looks up besides the comparison: the proposal again
+ * (`GET /merge-proposals/{id}`) and version kinds (`GET /pages/{id}?version=`).
+ */
+export function proposalLookups(
+  proposal: { id: string },
+  kinds: Record<string, string> = {},
+): (c: Call) => Answer {
+  return (c) => {
+    if (c.path === `/merge-proposals/${proposal.id}`) return { body: proposal };
+    const v = /^\/pages\/[^/?]+\?version=([^&]+)$/.exec(c.path)?.[1];
+    if (v) return { body: { version: { id: v, kind: kinds[v] ?? "html" } } };
+    return undefined;
+  };
+}
+
 export async function write(root: HTMLElement, text: string) {
   const area = root.querySelector("textarea") as HTMLTextAreaElement;
   act(() => {
