@@ -36,7 +36,7 @@ Anchors follow the W3C Web Annotation selectors so they are stable and tool-frie
 | `image` | `src` (asset id or URL), `rect {x, y, w, h}` as fractions of the image | Picking a part: a click on an image, or a drag over an area of it |
 | `slide` | `index`, plus an optional nested anchor | Comment while presenting |
 
-**Bilingual pages** (v0.6, D57, §7.11): `text` and `element` anchors may also carry `lang` (the translation's language, when the selection was made on the translated text; absent means the source, as on every other page) and `segment` (the alignment key of the paragraph, e.g. `s12`). The server checks both against the anchor's version.
+**Bilingual pages** (v0.6, D57, §7.11): `text` and `element` anchors may also carry `lang` (the translation's language, when the selection was made on the translated text; absent means the source, as on every other page) and `segment` (the alignment key of the paragraph, e.g. `s12`). `lang` may be sent in any case and is stored in canonical case (`zh-cn` → `zh-CN`), by the same rule as a translation's languages. The server checks both against the anchor's version.
 
 **Picking a part.** The crosshair in the comments panel turns it on: the page outlines what a click would take, and its own buttons and links don't react. A click takes the block around the pointer (a row rather than a cell, a paragraph rather than a word); Wider and Narrower go through what is around it; dragging on a picture marks an area and its corners can be moved. On phones a sheet at the bottom shows the part first. Picking never writes anything: the comment is written and posted in the shell (D11).
 

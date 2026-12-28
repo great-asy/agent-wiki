@@ -1,21 +1,25 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseAnchor } from "../src/anchors.js";
+import { canonicalLang } from "../src/lang-tags.js";
 import type { PageKind } from "../src/rendition/types.js";
+import { carryTranslation } from "../src/translation-align.js";
 import { splitParallel } from "../src/translation-compose.js";
 import { translationSegments } from "../src/translation-segments.js";
 import {
   applyTranslationUpdate,
   buildTranslation,
   type TranslationInput,
+  translationAssetRefs,
   translationInput,
 } from "../src/translation-writes.js";
 import {
-  canonicalLang,
   composeTranslation,
+  fitTranslationDocument,
   serializeTranslationDocument,
   type TranslationDocument,
   translationCounts,
+  translationStatus,
 } from "../src/translations.js";
 
 // The rules a publish and a translation update follow (D57): language tags,
@@ -309,6 +313,119 @@ describe("updating some segments", () => {
   });
 });
 
+describe("the stale loop (#224): confirming and redoing paragraphs", () => {
+  const v1 = "A\n\nB\n\nC\n";
+  const doc1 = () => built("md", v1, input(["a", "b", "c"]));
+  const carry = (from: string, doc: TranslationDocument, to: string) =>
+    carryTranslation(translationSegments("md", from), doc, translationSegments("md", to)).doc;
+  const statuses = (body: string, doc: TranslationDocument) =>
+    translationSegments("md", body).map((s, i) =>
+      translationStatus(s, doc.segments[i] as TranslationDocument["segments"][number]),
+    );
+
+  it("confirms a stale translation that still holds: the same text with the new source → current", () => {
+    const v2 = "A\n\nB!\n\nC\n";
+    const stale = carry(v1, doc1(), v2);
+    expect(statuses(v2, stale)).toEqual(["current", "stale", "current"]);
+    const r = applyTranslationUpdate(
+      "md",
+      v2,
+      stale,
+      [{ key: "s2", expect_source: "B!", text: "b" }],
+      "human",
+    );
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    expect(r.changed).toEqual(["s2"]);
+    expect(r.doc.segments[1]?.translation).toEqual({ text: "b", covers: "B!", origin: "human" });
+    expect(statuses(v2, r.doc)).toEqual(["current", "current", "current"]);
+  });
+
+  it("can't confirm against a source the writer didn't see", () => {
+    const v2 = "A\n\nB!\n\nC\n";
+    const r = applyTranslationUpdate(
+      "md",
+      v2,
+      carry(v1, doc1(), v2),
+      [{ key: "s2", expect_source: "B", text: "b" }],
+      "human",
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      conflict: { reason: "source_changed", segments: [{ key: "s2", status: "stale" }] },
+    });
+  });
+
+  it("an edit next to an insertion is ambiguous; previous is how it is redone", () => {
+    const v2 = "A\n\nB edited\n\nNew\n\nC\n";
+    const carried = carry(v1, doc1(), v2);
+    expect(statuses(v2, carried)).toEqual(["current", "ambiguous", "ambiguous", "current"]);
+    expect(carried.segments[1]?.previous).toEqual([{ text: "b", covers: "B" }]);
+    expect(carried.segments[2]?.previous).toEqual([{ text: "b", covers: "B" }]);
+    const [k1, k2] = [carried.segments[1]?.key as string, carried.segments[2]?.key as string];
+    const r = applyTranslationUpdate(
+      "md",
+      v2,
+      carried,
+      [
+        { key: k1, expect_source: "B edited", text: "b edited" },
+        { key: k2, expect_source: "New", text: "new" },
+      ],
+      "human",
+    );
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    expect(statuses(v2, r.doc)).toEqual(["current", "current", "current", "current"]);
+    expect(r.doc.segments.every((s) => s.previous.length === 0)).toBe(true);
+  });
+
+  it("names the assets in translated texts, current and stale, not in previous", () => {
+    const body = "A\n\nB\n\nC\n";
+    const doc = built(
+      "md",
+      body,
+      input(["![x](/assets/ast_aaaaaaaaaaaa)", '图 <img src="/assets/ast_bbbbbbbbbbbb">', null]),
+    );
+    doc.segments[2] = {
+      key: "s3",
+      translation: null,
+      previous: [{ text: "![y](/assets/ast_cccccccccccc)", covers: "C" }],
+    };
+    expect(translationAssetRefs(doc)).toEqual(["ast_aaaaaaaaaaaa", "ast_bbbbbbbbbbbb"]);
+  });
+});
+
+describe("document size (D57, Sizes)", () => {
+  const doc = (previous: number): TranslationDocument => ({
+    format: 1,
+    source_lang: "en",
+    target_lang: "zh-CN",
+    next_key: 4,
+    segments: ["s1", "s2", "s3"].map((key) => ({
+      key,
+      translation: null,
+      previous: Array.from({ length: previous }, () => ({ text: "x".repeat(100), covers: "X" })),
+    })),
+  });
+  const size = (d: TranslationDocument) =>
+    new TextEncoder().encode(serializeTranslationDocument(d)).length;
+
+  it("keeps a document under the limit as it is", () => {
+    const d = doc(1);
+    expect(fitTranslationDocument(d, size(d))).toEqual({ doc: d, dropped: [] });
+  });
+
+  it("drops previous from the last segment back until it fits", () => {
+    const d = doc(2);
+    const fit = fitTranslationDocument(d, size(d) - 10);
+    expect(fit?.dropped).toEqual(["s3"]);
+    expect(fit && size(fit.doc)).toBeLessThanOrEqual(size(d) - 10);
+    expect(fit?.doc.segments.map((s) => s.previous.length)).toEqual([2, 2, 0]);
+  });
+
+  it("refuses when the entries alone are over (413)", () => {
+    expect(fitTranslationDocument(doc(1), 50)).toBeNull();
+  });
+});
+
 describe("anchors on a translation", () => {
   it("accepts lang and segment on text and element anchors", () => {
     expect(
@@ -326,8 +443,29 @@ describe("anchors on a translation", () => {
     ).toMatchObject({ anchor: { lang: "fr" } });
   });
 
+  // One rule with translations (lang-tags.ts): any case in, canonical case out.
   it.each([
-    { type: "text", quote: { exact: "x" }, lang: "zh-cn" },
+    ["zh-cn", "zh-CN"],
+    ["ZH-hant-tw", "zh-Hant-TW"],
+    ["EN", "en"],
+  ])("accepts lang %s as %s, like a translation's languages", (lang, want) => {
+    expect(parseAnchor({ type: "text", quote: { exact: "x" }, lang })).toMatchObject({
+      lang: want,
+    });
+    expect(canonicalLang(lang)).toBe(want);
+  });
+
+  it("accepts a segment key of up to 15 digits", () => {
+    const segment = `s${"9".repeat(15)}`;
+    expect(parseAnchor({ type: "text", quote: { exact: "x" }, segment })).toMatchObject({
+      segment,
+    });
+    expect(parseAnchor({ type: "text", quote: { exact: "x" }, segment: `${segment}9` })).toBeNull();
+  });
+
+  it.each([
+    { type: "text", quote: { exact: "x" }, lang: "zh_CN" },
+    { type: "text", quote: { exact: "x" }, lang: "en-US-x-private" },
     { type: "text", quote: { exact: "x" }, lang: "" },
     { type: "text", quote: { exact: "x" }, segment: "12" },
     { type: "text", quote: { exact: "x" }, segment: "s0" },

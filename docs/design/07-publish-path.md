@@ -178,15 +178,17 @@ Deleting a fork withdraws its open proposal; purging either page removes its lin
 
 ## 7.11 Bilingual pages (v0.6)
 
-Contract: D57; schema `0026_translations`; routes under `translations` in `api/openapi.yaml`; rules in `core/translations.ts`, `translation-segments.ts`, `translation-compose.ts`, `translation-align.ts`, `translation-writes.ts`. Built by #222 (publish and read a pair) and #224 (stale translations).
+Contract: D57; schema `0026_translations`; routes under `translations` in `api/openapi.yaml`; rules in D57, with a reference implementation in `core/lang-tags.ts`, `translations.ts`, `translation-segments.ts` (`translation-markdown.ts`, `translation-html.ts`), `translation-compose.ts`, `translation-align.ts`, `translation-writes.ts`, which nothing calls at runtime before #222. Built by #222 (publish and read a pair) and #224 (stale translations).
 
 - **One version, source and translation.** The body stays the source (kind `md`, `html` or `slides`); a bilingual version also has one **translation document** (a blob by sha256, row in `version_translations`, written with the version, never updated). A version without one is single-language, so everything that reads bodies (diff, merge, forks, rendition, `found_in_live`) is unchanged.
-- **Languages**: declared BCP 47 tags (language, optional script and region), canonical case, source ≠ target; one target per version.
-- **Segments**: the source's paragraphs (Markdown paragraphs, headings, list items, quotes, tables; HTML leaf blocks), each replaced as a whole by its translation, the structure around it kept. Code, front matter and raw HTML blocks are **verbatim**: never translated.
+- **Languages**: declared BCP 47 tags (language, optional script and region), sent in any case, stored and answered in canonical case by one rule for translations and anchors (`lang-tags.ts`), source ≠ target; one target per version.
+- **Segments**: the source's paragraphs (Markdown paragraphs, headings, list items, quotes, tables; in HTML each run of inline content in a block, so text beside a nested list or an `hr` is kept), each replaced as a whole by its translation, the structure around it kept. Code (also inside list items and quotes), front matter, raw HTML blocks and link reference definitions are **verbatim**: never translated. Text is compared with whitespace normalized, a line break between CJK characters removed, so reflowing changes nothing.
+- **Sizes**: the body 10 MiB (D18); the translation document its own 10 MiB; the request's JSON 24 MiB. A carried document over its limit loses `previous` lists from the end first, then is `413 reason: "translation"`.
+- **Assets**: images the translated texts name join the body's in `version_assets` (D44), or come back in `missing_assets`.
 - **Each entry covers a source text**: the normalized text of the paragraph it was translated from. Equal to the paragraph now → `current`; different → `stale`; no entry → `missing`; a split or join the alignment won't guess at → `ambiguous`, with the earlier translations as `previous`.
 - **Publishing the source alone carries the translation over** (`carryTranslation`): unchanged and moved paragraphs keep their key and entry (current), edited ones keep theirs (stale), new ones are missing, splits and joins ambiguous, deleted ones leave. Keys (`s1`, `s2`, …) follow paragraphs and are never reused.
-- **Publishing a translation** sends one entry per segment (`TranslationInput`), positional; the server assigns keys. **Updating some paragraphs** (`POST /pages/:id/translation`) names keys, the source text each was translated from (`expect_source`) and the new text, on the live base (no `force`): a source that moved on is `409 source_changed`, and nothing else changes. Each is a new version; `provenance.translation` says `set`, `update`, `remove` or `carry`.
-- **Reading**: `Version.translation` (counts), `GET /pages/:id/translation` (per paragraph, with status, previous translation and both sources), `?lang=<target>` on content, rendition, diff and passes for the translated body. Anchors may name `lang` and `segment` (§11.2).
+- **Publishing a translation** sends one entry per segment (`TranslationInput`), positional; the server assigns keys. **Updating some paragraphs** (`POST /pages/:id/translation`) names keys, the source text each was translated from (`expect_source`) and the new text, on the live base (no `force`): a source that moved on is `409 source_changed`, and nothing else changes. Sending the same text with the new source **confirms** a stale translation (`current`); an ambiguous run (a split, a join, an edit next to an insertion) is redone segment by segment from its `previous` translations. Each is a new version; `provenance.translation` says `set`, `update`, `remove` or `carry`.
+- **Reading**: `Version.translation` (counts), `GET /pages/:id/translation` (per paragraph, with status, previous translation and both sources), `?lang=<target>` on content, rendition, diff and passes for the translated body; a language the version doesn't have serves the source with `lang: null` (single-language) or the source language, except on `diff` (`unknown_lang`). Titles aren't translated (D28). Anchors may name `lang` and `segment` (§11.2).
 
 ```text
 publish(actor, page, { content, translation? }):        # §7.3, inside the same transaction
@@ -194,6 +196,9 @@ publish(actor, page, { content, translation? }):        # §7.3, inside the same
   if translation is object  → doc = buildTranslation(…, base = live)   # 400 on any refusal
   elif translation is null  → doc = none                               # op: remove
   elif live has a doc       → doc = carryTranslation(liveSegs, liveDoc, segs)   # op: carry
+                              doc = fitTranslationDocument(doc) ?? 413 translation   # drops previous from the end
+  any doc over 10 MiB       → 413 { reason: "translation" }
+  assets = assetRefs(content) ∪ translationAssetRefs(doc)                # version_assets, missing_assets (D44)
   unchanged iff same body, kind, title and serialize(doc)
   insert versions(…) ; if doc: blobs.put(serialize(doc)) before BEGIN; insert version_translations(counts)
 

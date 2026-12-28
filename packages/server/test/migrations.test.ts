@@ -65,6 +65,9 @@ const SEED = [
   `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, result_version_id, created_at, updated_at) VALUES ('mp_done0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'accepted', 'usr_alice0000000', 'usr_alice0000000', ${T}, 'v_v2v2v2v2v2v2', ${T}, ${T})`,
   // D57: v2 of pg_page is bilingual (English source, Simplified Chinese translation).
   `INSERT INTO version_translations (version_id, page_id, source_lang, target_lang, sha256, size, segments, current_count, stale_count, missing_count, ambiguous_count, verbatim_count, created_at) VALUES ('v_v2v2v2v2v2v2', 'pg_page00000000', 'en', 'zh-CN', '${"a".repeat(64)}', 5, 4, 1, 1, 1, 0, 1, ${T})`,
+  // D57: v1 of pg_page indexed in its source (lang NULL) and in a translation, both at ordinal 1.
+  `INSERT INTO search_chunks (page_id, version_id, ordinal, heading, text, terms, lang) VALUES ('pg_page00000000', 'v_v1v1v1v1v1v1', 1, NULL, 'Latency', 'latency', NULL)`,
+  `INSERT INTO search_chunks (page_id, version_id, ordinal, heading, text, terms, lang) VALUES ('pg_page00000000', 'v_v1v1v1v1v1v1', 1, NULL, '延迟', 'yan chi', 'zh-CN')`,
   // An approved, unconsumed CLI login.
   `INSERT INTO cli_logins (poll_hash, code, requested_scopes, user_id, scopes, created_at, expires_at, approved_at) VALUES ('${"c".repeat(64)}', 'ABCD-EFGH', '["read","write"]', 'usr_alice0000000', '["read"]', ${T}, ${T + 600_000}, ${T})`,
 ];
@@ -146,6 +149,9 @@ const REJECTED: Record<string, string> = {
   // pg_other is a fork of pg_page, not of pg_third: a proposal goes to the fork's own source only.
   "proposal to a page that isn't the fork's source (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, created_at, updated_at) VALUES ('mp_elsewhere000', 'pg_other0000000', 'pg_third0000000', 'v_o1o1o1o1o1o1', 'rejected', 'usr_alice0000000', 'usr_alice0000000', ${T}, ${T}, ${T})`,
   ...translationRejections(),
+  // Search chunks are unique per page, language and ordinal; the source's NULL is one language.
+  "a second source chunk at one ordinal (D57)": `INSERT INTO search_chunks (page_id, version_id, ordinal, text, terms) VALUES ('pg_page00000000', 'v_v1v1v1v1v1v1', 1, 'x', 'x')`,
+  "a second translated chunk at one ordinal (D57)": `INSERT INTO search_chunks (page_id, version_id, ordinal, text, terms, lang) VALUES ('pg_page00000000', 'v_v1v1v1v1v1v1', 1, 'x', 'x', 'zh-CN')`,
   "version number reused (I1)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_dupdupdupdup', 'pg_page00000000', 1, 'html', 'Q4', '${"a".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "version body not in blobs (I3)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_noblobnoblob', 'pg_page00000000', 2, 'html', 'Q4', '${"b".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "password page without hash (I4)": `INSERT INTO pages (id, space_id, slug, title, kind, owner_id, visibility, created_at, updated_at) VALUES ('pg_pw0000000000', 'sp_alice00000000', 'pw', 'Pw', 'html', 'usr_alice0000000', 'password', ${T}, ${T})`,
@@ -214,6 +220,47 @@ describe("migrations on SQLite", () => {
     }
     const rows = db.prepare("SELECT seq FROM events ORDER BY id").all() as { seq: number }[];
     expect(rows.map((r) => r.seq)).toEqual([1, 2]);
+  });
+
+  it("keeps search chunks, their ids and the full-text index across 0026's rebuild (D57)", () => {
+    const old = new DatabaseSync(":memory:");
+    old.exec("PRAGMA foreign_keys = ON");
+    const files = migrationFiles("sqlite");
+    const before = files.filter((f) => f < "0026");
+    for (const f of before) old.exec(readFileSync(join(DIR, f), "utf8"));
+    for (const s of SEED.slice(0, 6)) old.exec(s); // user, space, blob, page, v1, live pointer
+    const insert = (lang: string | null, ordinal: number, terms: string) =>
+      old
+        .prepare(
+          "INSERT INTO search_chunks (page_id, version_id, ordinal, text, terms" +
+            (lang ? ", lang" : "") +
+            `) VALUES ('pg_page00000000', 'v_v1v1v1v1v1v1', ?, ?, ?${lang ? ", ?" : ""})`,
+        )
+        .run(...([ordinal, terms, terms, ...(lang ? [lang] : [])] as [number, string, string]));
+    old.exec(
+      "INSERT INTO search_chunks (page_id, version_id, ordinal, text, terms) VALUES ('pg_page00000000', 'v_v1v1v1v1v1v1', 5, 'Latency', 'latency')",
+    );
+    for (const f of files.filter((f) => f >= "0026")) old.exec(readFileSync(join(DIR, f), "utf8"));
+    const match = (q: string) =>
+      (
+        old.prepare("SELECT rowid FROM search_fts WHERE search_fts MATCH ?").all(q) as {
+          rowid: number;
+        }[]
+      ).map((r) => r.rowid);
+    expect(old.prepare("SELECT id, ordinal, lang FROM search_chunks").all()).toEqual([
+      { id: 1, ordinal: 5, lang: null },
+    ]);
+    expect(match("latency")).toEqual([1]);
+    // The triggers are back: a translated chunk at the same ordinal is indexed, a delete unindexes.
+    insert("zh-CN", 5, "yan chi");
+    expect(match("chi")).toEqual([2]);
+    old.exec("DELETE FROM search_chunks WHERE id = 1");
+    expect(match("latency")).toEqual([]);
+    expect(() => insert("zh-CN", 5, "again")).toThrow();
+    // AUTOINCREMENT carried on: ids are never reused.
+    insert(null, 5, "fresh");
+    expect(match("fresh")).toEqual([3]);
+    old.close();
   });
 
   it.each(Object.entries(FK_INDEXES))("indexes %s on its foreign key", (name, [table, column]) => {
@@ -337,6 +384,36 @@ describe.skipIf(!PG_URL)("migrations on Postgres", () => {
       await client.query("RESET ROLE");
       await client.query(`DROP OWNED BY ${role}`);
       await client.query(`DROP ROLE ${role}`);
+    }
+  });
+
+  it("keeps search chunks across 0026 and makes them unique per language (D57)", async () => {
+    const other = `${schema}_0026`;
+    await client.query(`CREATE SCHEMA ${other}`);
+    try {
+      await client.query(`SET search_path TO ${other}`);
+      const files = migrationFiles("pg");
+      for (const f of files.filter((f) => f < "0026"))
+        await client.query(readFileSync(join(DIR, f), "utf8"));
+      for (const s of SEED.slice(0, 6)) await client.query(s);
+      const values = "'pg_page00000000', 'v_v1v1v1v1v1v1', 5, 'Latency', 'latency'";
+      const chunk = (lang: string | null) =>
+        client.query(
+          lang
+            ? `INSERT INTO search_chunks (page_id, version_id, ordinal, text, terms, lang) VALUES (${values}, '${lang}')`
+            : `INSERT INTO search_chunks (page_id, version_id, ordinal, text, terms) VALUES (${values})`,
+        );
+      await chunk(null);
+      for (const f of files.filter((f) => f >= "0026"))
+        await client.query(readFileSync(join(DIR, f), "utf8"));
+      const { rows } = await client.query("SELECT ordinal, lang, terms FROM search_chunks");
+      expect(rows).toEqual([{ ordinal: 5, lang: null, terms: "latency" }]);
+      await chunk("zh-CN");
+      await expect(chunk("zh-CN")).rejects.toThrow();
+      await expect(chunk(null)).rejects.toThrow();
+    } finally {
+      await client.query(`SET search_path TO ${schema}`);
+      await client.query(`DROP SCHEMA ${other} CASCADE`);
     }
   });
 

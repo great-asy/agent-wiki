@@ -4,6 +4,7 @@
  * re-finding anchors) and the CLI (anchors in words). Anchors come from
  * pages and users: every field is checked by shape and size, nothing more.
  */
+import { canonicalLang, SEGMENT_KEY } from "./lang-tags.js";
 
 export const REACTIONS = [
   "+1",
@@ -106,14 +107,16 @@ function rect(v: unknown): Rect | null {
     : null;
 }
 
-const LANG_TAG = /^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$/; // translations.ts
-const SEGMENT_KEY = /^s[1-9][0-9]{0,6}$/;
-
-/** Copies `lang` and `segment` when well formed; false when present and malformed. */
+/**
+ * Copies `lang` (in canonical case: `zh-cn` is `zh-CN`, the same rule as a
+ * translation's languages, `lang-tags.ts`) and `segment` when well formed;
+ * false when present and malformed.
+ */
 function language(v: Obj, out: AnchorLanguage): boolean {
   if (v.lang !== undefined) {
-    if (typeof v.lang !== "string" || !LANG_TAG.test(v.lang)) return false;
-    out.lang = v.lang;
+    const lang = typeof v.lang === "string" ? canonicalLang(v.lang) : null;
+    if (!lang) return false;
+    out.lang = lang;
   }
   if (v.segment !== undefined) {
     if (typeof v.segment !== "string" || !SEGMENT_KEY.test(v.segment)) return false;

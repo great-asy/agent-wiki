@@ -46,4 +46,11 @@ CREATE INDEX version_translations_page ON version_translations (page_id);
 -- Search (§13.2): a page's chunks are its source's (lang NULL) and, for a
 -- bilingual live version, its translation's (lang = target_lang), so a query in
 -- either language finds the page. Results stay one per page.
+--
+-- Each language numbers its chunks on its own (ordinal 0 the title and slug,
+-- 1, 2, … the body, as in 0012), so the unique key becomes (page_id, lang,
+-- ordinal), with NULL counted as a language of its own. That needs the dialect
+-- files: Postgres drops 0012's constraint and adds an expression index; SQLite
+-- can't drop a table constraint, so it rebuilds the table, keeping every row's
+-- id (the full-text index's rowid), and its triggers and index.
 ALTER TABLE search_chunks ADD COLUMN lang TEXT;

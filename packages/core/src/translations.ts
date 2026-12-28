@@ -55,33 +55,19 @@ export type TranslationOrigin = (typeof TRANSLATION_ORIGINS)[number];
 export const TRANSLATION_OPS = ["set", "update", "remove", "carry"] as const;
 export type TranslationOp = (typeof TRANSLATION_OPS)[number];
 
-/** Limits (D18 style). The whole document also counts against the 10 MiB body limit. */
+/** Limits (D18 style); sizes in bytes below. */
 export const MAX_TRANSLATION_SEGMENTS = 5000;
 export const MAX_SEGMENT_CHARS = 100_000;
 export const TRANSLATION_FORMAT = 1;
 
-/** Alignment keys: `s1`, `s2`, …, never reused within a page's history. */
-export const SEGMENT_KEY = /^s[1-9][0-9]{0,6}$/;
-
 /**
- * Language tags (D57, to confirm): BCP 47 language, optional script and region,
- * nothing else (`en`, `zh-CN`, `zh-Hans`, `pt-BR`, `es-419`). Canonical case:
- * language lower, script title, region upper. The server stores and compares
- * the canonical form; it never detects a language.
+ * Size limits (D57, "Sizes", to confirm). The body keeps its own 10 MiB (D18).
+ * The stored translation document (canonical JSON, `covers` and `previous`
+ * included) has its own 10 MiB, apart from the body's. A publish or update
+ * request's JSON may be up to 24 MiB (body, translation and escaping).
  */
-export const LANG_TAG = /^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$/;
-
-/** The canonical form of a tag in any case, or null when it isn't one we accept. */
-export function canonicalLang(tag: string): string | null {
-  const parts = tag.split("-");
-  const out: string[] = [(parts[0] ?? "").toLowerCase()];
-  for (const p of parts.slice(1)) {
-    if (/^[A-Za-z]{4}$/.test(p)) out.push(p[0]?.toUpperCase() + p.slice(1).toLowerCase());
-    else out.push(p.toUpperCase());
-  }
-  const c = out.join("-");
-  return LANG_TAG.test(c) ? c : null;
-}
+export const MAX_TRANSLATION_DOCUMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_TRANSLATION_REQUEST_BYTES = 24 * 1024 * 1024;
 
 export interface TranslationEntry {
   /** The translated segment, in the page's own form (inline Markdown or HTML). */
@@ -175,6 +161,36 @@ export function serializeTranslationDocument(doc: TranslationDocument): string {
       previous: s.previous.map((p) => ({ text: p.text, covers: p.covers })),
     })),
   });
+}
+
+const utf8 = (s: string) => new TextEncoder().encode(s).length;
+
+/**
+ * A carried document (D57, "Sizes") over the document limit. Carrying copies a
+ * run's old translations onto each segment of an ambiguous run, so it can make
+ * a document larger than the one it came from. Its `previous` lists are
+ * dropped, from the last segment back, until it fits (those segments become
+ * `missing`; the earlier version keeps them). Entries are never dropped: when it
+ * still doesn't fit, the result is null and the publish is `413
+ * payload_too_large` (`details.reason: "translation"`).
+ */
+export function fitTranslationDocument(
+  doc: TranslationDocument,
+  limit = MAX_TRANSLATION_DOCUMENT_BYTES,
+): { doc: TranslationDocument; dropped: string[] } | null {
+  let size = utf8(serializeTranslationDocument(doc));
+  const segments = doc.segments.slice();
+  const dropped: string[] = [];
+  for (let i = segments.length - 1; i >= 0 && size > limit; i--) {
+    const s = segments[i] as TranslationSlot;
+    if (!s.previous.length) continue;
+    const kept = utf8(JSON.stringify(s.previous.map((p) => ({ text: p.text, covers: p.covers }))));
+    size -= kept - 2; // `[…]` becomes `[]`
+    segments[i] = { ...s, previous: [] };
+    dropped.push(s.key);
+  }
+  if (size > limit) return null;
+  return { doc: dropped.length ? { ...doc, segments } : doc, dropped: dropped.reverse() };
 }
 
 /**

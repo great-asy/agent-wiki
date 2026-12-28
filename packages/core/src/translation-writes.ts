@@ -4,12 +4,13 @@
  * Pure; the server runs these inside the publish transaction (§7.11).
  * Reference implementation of D57.
  */
+import { assetRefs } from "./assets.js";
+import { canonicalLang } from "./lang-tags.js";
 import type { PageKind } from "./rendition/types.js";
 import { carryTranslation } from "./translation-align.js";
 import { structureBreak } from "./translation-compose.js";
 import { normalizeSegmentText, type Segment, translationSegments } from "./translation-segments.js";
 import {
-  canonicalLang,
   isTranslatableKind,
   MAX_SEGMENT_CHARS,
   MAX_TRANSLATION_SEGMENTS,
@@ -22,7 +23,12 @@ import {
   translationStatus,
 } from "./translations.js";
 
-/** `400 invalid_argument` reasons for a translation (`docs/errors.md`). */
+/**
+ * `400 invalid_argument` reasons for a translation (`docs/errors.md`). The
+ * first eleven come from `buildTranslation` and `applyTranslationUpdate`;
+ * `unknown_lang` is for an anchor whose `lang` isn't its version's
+ * translation, and a `diff ?lang=` side without it (D57, "Reading").
+ */
 export const TRANSLATION_REFUSALS = [
   "unsupported_kind",
   "invalid_lang",
@@ -35,6 +41,7 @@ export const TRANSLATION_REFUSALS = [
   "segment_structure",
   "unknown_segment",
   "duplicate_segment",
+  "unknown_lang",
 ] as const;
 export type TranslationRefusalReason = (typeof TRANSLATION_REFUSALS)[number];
 
@@ -155,6 +162,17 @@ export function buildTranslation(
     }),
   };
   return { ok: true, doc, segments };
+}
+
+/**
+ * The assets a version's translation names (D57, "Assets"; D44): those in its
+ * entries' texts, current and stale, since the translated body shows them.
+ * `previous` texts aren't shown as page content, so they name none. The server
+ * links the union of these and the body's `assetRefs` into `version_assets`,
+ * and returns the ones it can't link in `missing_assets`.
+ */
+export function translationAssetRefs(doc: TranslationDocument): string[] {
+  return assetRefs(doc.segments.map((s) => s.translation?.text ?? "").join("\n"));
 }
 
 /** The document as `TranslationInput`, positional and without keys: `?format=document`. */

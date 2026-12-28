@@ -20,6 +20,11 @@ export * from "./handoffs.js";
 export * from "./ids.js";
 export * from "./kb.js";
 export * from "./kb-sections.js";
+// Bilingual pages (D57): the reference implementation of the contract. Nothing
+// in the server, reader or CLI calls these until #222 (publish and read) and
+// #224 (stale translations); they are exported now so those land on one shared
+// implementation. `lang-tags.ts` is used by `anchors.ts` already.
+export * from "./lang-tags.js";
 export * from "./page-links.js";
 export * from "./page-text.js";
 export * from "./permissions.js";

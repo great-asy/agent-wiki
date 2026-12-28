@@ -2272,6 +2272,14 @@ paths:
           ambiguous, written by a person or a machine, is kept exactly. `text: null` clears a
           translation (the segment becomes `missing`). A written segment covers the live source
           and becomes `current`; its `previous` list is dropped.
+        - **Confirming a stale translation** (#224): when the edit didn't change what the
+          translation says, send the same `text` with the new source as `expect_source`; the
+          entry then covers the new source and is `current` (`changed` names it; `origin` is
+          the writer's, as for any write).
+        - **Redoing an ambiguous run** (a split, a join, or an edit next to an insertion, which
+          the alignment can't tell apart): write each segment of the run, each against its own
+          `expect_source`, using the run's `previous` translations as the starting point.
+          `previous` is how nothing is lost here; it goes once the segment is written.
         - **Refusals** (`400 invalid_argument`, `field: "segments"`, `details.at` = keys):
           `unknown_segment`, `duplicate_segment`, `verbatim_segment`, `empty_text`,
           `text_too_long`, `segment_structure` (the text would add or remove a paragraph); the
@@ -4629,12 +4637,19 @@ components:
         Bilingual versions (D57): the translation's language serves the **translated body**
         (`composeTranslation`: each current or stale translation in place of its paragraph, the
         source kept where there is none). Omitted, or the version's `source_lang`: the source,
-        exactly as for a single-language page. Any other value, or a target language on a
-        version without a translation → `400 invalid_argument`, `details: { field: "lang",
-        reason: "unknown_lang" }` (the version names its languages in `Version.translation`,
-        so this reveals nothing to a caller who can read it). Case-insensitive; compared in
-        canonical form (`zh-cn` = `zh-CN`).
-      schema: { type: string, minLength: 2, maxLength: 12 }
+        exactly as for a single-language page. Case-insensitive; compared in canonical form
+        (`zh-cn` = `zh-CN`); a value that isn't a tag → `400 invalid_argument`, `details:
+        { field: "lang", reason: "invalid_lang" }`.
+
+        **A language the version doesn't have** (D57, "Compatibility", *to confirm*): a
+        single-language version, or a bilingual one in neither of its languages, answers with
+        the **source**, not an error, and says what it served: `Rendition.lang` (`null` for a
+        single-language version, else its `source_lang`) and, for content, `Content-Language`
+        (absent for a single-language version). So `awiki read --lang zh-CN` works across
+        pages, older single-language versions included, and an agent checks `lang` rather
+        than an exit code. `diff` is the exception: it can't compare a translation with a
+        source, so a side without that translation is a `400` (see there).
+      schema: { $ref: "#/components/schemas/LangTagInput" }
     Limit:
       name: limit
       in: query
@@ -5380,7 +5395,8 @@ components:
             Bilingual pages (D57): the live version's languages, so the mount also fetches
             `GET /pages/{id}/rendition?lang=<target_lang>` into `<file>.<target_lang>.md`, and
             removes that file when this becomes null. A translation change is a new version, so
-            it is an upsert like any other. Null for a single-language page.
+            it is an upsert like any other. Null for a single-language page. Both files carry
+            the version's one `title` (D28: titles aren't translated, D57).
           oneOf:
             - type: object
               additionalProperties: false
@@ -5917,10 +5933,12 @@ components:
         lang: { $ref: "#/components/schemas/AnchorLang" }
         segment: { $ref: "#/components/schemas/AnchorSegment" }
     AnchorLang:
-      $ref: "#/components/schemas/LangTag"
+      $ref: "#/components/schemas/LangTagInput"
       description: |
-        Bilingual pages (D57): the anchor was made on the translated text, in this language
-        (canonical case). Absent: on the source, as on every single-language page. It must be
+        Bilingual pages (D57): the anchor was made on the translated text, in this language.
+        Sent in any case, stored and answered in canonical case (`zh-cn` → `zh-CN`), by the
+        same rule as a translation's languages (`canonicalLang`, `core/lang-tags.ts`).
+        Absent: on the source, as on every single-language page. It must be
         the anchor version's `target_lang`, else `400 invalid_argument`, `field: "anchor"`,
         `reason: "unknown_lang"`. Re-anchoring (§11.3) and `found_in_live` (D17) look only in
         that language's text; a live version without it answers `found_in_live: false`.
@@ -6499,6 +6517,13 @@ components:
               maxItems: 5000
               items: { $ref: "#/components/schemas/SegmentKey" }
             origin: { $ref: "#/components/schemas/TranslationOrigin" }
+            dropped:
+              type: array
+              maxItems: 5000
+              description: |
+                `carry` only: keys whose `previous` list was dropped so the carried document
+                fits its 10 MiB (`TranslationInput`, "Sizes"). Absent when none was.
+              items: { $ref: "#/components/schemas/SegmentKey" }
     Version:
       type: object
       required: [id, number, kind, title, note, size, sha256, author, base, forced, created_at]
@@ -6552,7 +6577,11 @@ components:
             Bilingual pages (D57). An object: this whole translation, aligned to the `content`
             sent. `null`: no translation. Absent: none on create; on update, the live
             version's translation carried over the new source (`publishVersion`). Not with
-            `manifest` (`unsupported_kind`).
+            `manifest` (`unsupported_kind`). **Assets** (D44, D57): images the translated
+            texts name (`![](/assets/ast_…)`, `<img src="/assets/ast_…">`, current and stale
+            entries, not `previous`) are linked into `version_assets` like those of `content`,
+            by the same rule (those the publisher can read), and the others come back in
+            `missing_assets`. Sizes: see `TranslationInput`.
           oneOf: [{ $ref: "#/components/schemas/TranslationInput" }, { type: "null" }]
     AppManifestInput:
       type: object
@@ -6693,8 +6722,10 @@ components:
       description: |
         Alignment key of one source paragraph (`s1`, `s2`, …). It follows the paragraph across
         versions while it continues (unchanged, moved or edited), is new for a new paragraph,
-        and is never reused within a page's history (D57, "Alignment").
-      pattern: "^s[1-9][0-9]{0,6}$"
+        and is never reused within a page's history (D57, "Alignment"). Up to 15 digits, so
+        `next_key` stays a safe JSON integer and a page can't run out of keys in practice
+        (5,000 new paragraphs a version for 10^11 versions).
+      pattern: "^s[1-9][0-9]{0,14}$"
     TranslatableKind:
       type: string
       enum: [html, md, slides]
@@ -6737,8 +6768,9 @@ components:
       additionalProperties: false
       required: [text, covers]
       properties:
-        text: { type: string }
-        covers: { type: string, description: The source text it was translated from. }
+        text: { type: string, maxLength: 100000 }
+        covers:
+          { type: string, maxLength: 100000, description: The source text it was translated from. }
     TranslationInputSegment:
       type: object
       additionalProperties: false
@@ -6768,8 +6800,22 @@ components:
         `400 invalid_argument` (`details.field`, `reason`, and `at` = segment indexes,
         `expected`/`got` for counts): `unsupported_kind`, `invalid_lang`, `same_lang`,
         `segment_count`, `too_many_segments` (over 5,000), `verbatim_segment`, `empty_text`,
-        `text_too_long`, `segment_structure`. The whole document also counts against the
-        10 MiB body limit (`413`).
+        `text_too_long`, `segment_structure`.
+
+        **Sizes** (D57, *to confirm*): `content` keeps its own 10 MiB (D18). The translation
+        document the server stores (canonical JSON, `covers` and `previous` included) has its
+        own 10 MiB, apart from the body's, measured after it is built → `413
+        payload_too_large`, `details: { reason: "translation", limit, size }`. The request's
+        JSON (body, translation and escaping together) may be up to 24 MiB on the publish
+        routes and `POST /pages/{page_id}/translation`; larger is refused unread (`413`,
+        `{ limit, size }`). A publish **without** `translation` that carries the live one over
+        a new source (`carryTranslation`) can grow it, because an ambiguous run copies the
+        old translations onto each of its segments: the server then drops `previous` lists
+        from the last segment back until the document fits (those segments become `missing`;
+        the earlier version keeps them; `provenance.translation.dropped` lists their keys),
+        and if it still doesn't fit the publish is `413` with `reason: "translation"`. The
+        hint says to publish with `translation: null` (`--no-translation`) or a smaller
+        translation; nothing is written.
       required: [source_lang, target_lang, segments]
       properties:
         source_lang: { $ref: "#/components/schemas/LangTagInput" }
@@ -6978,16 +7024,20 @@ components:
         checks: { type: array, items: { $ref: "#/components/schemas/RenditionCheck" } }
         renderer: { type: string, examples: ["core@0.1.0"] }
         lang:
-          type: [string, "null"]
+          oneOf: [{ $ref: "#/components/schemas/LangTag" }, { type: "null" }]
           description: |
-            Bilingual versions (D57): the language rendered (the source's without `lang`).
-            Absent or null for a single-language version.
+            D57: the language rendered: the target's when the translated body was rendered,
+            else the version's `source_lang`. `null` (or absent, for clients of before D57)
+            for a single-language version, which declares no language, **also when `lang`
+            was asked for**: the answer is then the source, and `lang: null` says so
+            (`LangQuery`).
         translation:
           $ref: "#/components/schemas/TranslationSummary"
           description: |
             Only when the translated body was rendered (`lang` = target): how much of it is
             current, stale, missing or ambiguous. Missing and ambiguous paragraphs are in the
-            source language; stale ones are their earlier translation.
+            source language; stale ones are their earlier translation. The title is the
+            version's (D28: titles aren't translated).
     RenditionData:
       oneOf:
         - $ref: "#/components/schemas/RenditionTable"

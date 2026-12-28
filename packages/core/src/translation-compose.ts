@@ -44,20 +44,49 @@ export function segmentSource(body: string, s: Segment): string {
 
 export type SplitResult =
   | { ok: true; texts: (string | null)[] }
-  | { ok: false; expected: number; got: number; index: number | null };
+  | {
+      ok: false;
+      /**
+       * `segment_count`: the files have different numbers of blocks;
+       * `segment_structure`: block `index` is code in one and text in the other;
+       * `verbatim_segment`: code block `index` differs (code is never translated,
+       * so a translated file must carry the source's code as it is).
+       */
+      reason: "segment_count" | "segment_structure" | "verbatim_segment";
+      expected: number;
+      got: number;
+      index: number | null;
+    };
+
+const sameCode = (a: string, b: string) => a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
 
 /**
  * A translated file written in parallel with the source (same blocks in the
  * same order) as one text per source segment (null for verbatim ones): the
- * CLI's `--translation <file>`. Refused when the block counts or kinds differ;
- * `index` is the first segment where the kinds do (null when only the count does).
+ * CLI's `--translation <file>`, refused locally with the same reasons the
+ * server uses (`invalid_argument`). Code in the translated file must be the
+ * source's code, byte for byte but for line endings: a changed code block is
+ * refused, never silently dropped.
  */
 export function splitParallel(kind: PageKind, source: string, translated: string): SplitResult {
   const a = translationSegments(kind, source);
   const b = translationSegments(kind, translated);
-  const index = a.findIndex((s, i) => b[i] !== undefined && (b[i] as Segment).kind !== s.kind);
-  if (a.length !== b.length || index >= 0)
-    return { ok: false, expected: a.length, got: b.length, index: index >= 0 ? index : null };
+  const fail = (
+    reason: "segment_count" | "segment_structure" | "verbatim_segment",
+    index: number | null,
+  ) => ({ ok: false, reason, expected: a.length, got: b.length, index }) as const;
+  const kinds = a.findIndex((s, i) => b[i] !== undefined && (b[i] as Segment).kind !== s.kind);
+  if (kinds >= 0) return fail("segment_structure", kinds);
+  if (a.length !== b.length) return fail("segment_count", null);
+  const code = a.findIndex(
+    (s, i) =>
+      s.kind === "verbatim" &&
+      !sameCode(
+        source.slice(s.start, s.end),
+        translated.slice((b[i] as Segment).start, (b[i] as Segment).end),
+      ),
+  );
+  if (code >= 0) return fail("verbatim_segment", code);
   return {
     ok: true,
     texts: b.map((s) => (s.kind === "verbatim" ? null : segmentSource(translated, s))),
