@@ -165,4 +165,50 @@ describe.skipIf(!existsSync(BIN))("built awiki binary", () => {
     expect(JSON.parse(gone.stderr).error.code).toBe("gone");
     expect((await a.j("restore", id)).page.deleted_at).toBeNull();
   }, 60_000);
+
+  it("forks a pinned older version, and both sides change on their own (#231)", async () => {
+    const a = await home("alice");
+    const b = await home("bob");
+    await writeFile(join(a.dir, "brief.md"), "# Brief\n\none\n");
+    const v1 = await a.j("publish", "brief.md");
+    await writeFile(join(a.dir, "brief.md"), "# Brief\n\ntwo\n");
+    expect((await a.j("publish", "brief.md")).version.number).toBe(2);
+    const id = v1.page.id as string;
+
+    // Private to Alice: Bob is told it doesn't exist, and nothing is made.
+    const hidden = await b.awiki("fork", `${id}@1`, "--json");
+    expect(hidden).toMatchObject({ code: 5, stdout: "" });
+    expect(JSON.parse(hidden.stderr).error.code).toBe("not_found");
+
+    await a.j("grant", id, "@bob", "--scope", "read");
+    // A space Bob can't create in.
+    const denied = await b.awiki("fork", id, "--space", "alice", "--json");
+    expect(denied.code).toBe(4);
+    expect(JSON.parse(denied.stderr).error.details.need).toBe("write");
+
+    const f = await b.j("fork", `${id}@1`);
+    expect(f.page).toMatchObject({ visibility: "private", owner: { handle: "bob" } });
+    expect(f.version).toMatchObject({ number: 1, sha256: v1.version.sha256 });
+    expect(f.forked_from).toEqual({
+      page: { id, address: v1.page.address },
+      version: { id: v1.version.id, number: 1 },
+    });
+
+    expect((await b.j("pull", f.page.id, "--out", "mine.md")).result).toBe("created");
+    expect(await readFile(join(b.dir, "mine.md"), "utf8")).toBe("# Brief\n\none\n");
+    await writeFile(join(b.dir, "mine.md"), "# Brief\n\none, bob's\n");
+    expect((await b.j("publish", "mine.md")).version.number).toBe(2);
+    await writeFile(join(a.dir, "brief.md"), "# Brief\n\nthree\n");
+    expect((await a.j("publish", "brief.md")).version.number).toBe(3);
+    expect((await a.awiki("content", id, "--raw")).stdout).toBe("# Brief\n\nthree\n");
+    expect((await b.awiki("content", f.page.id, "--raw")).stdout).toBe("# Brief\n\none, bob's\n");
+
+    // The lineage shows only while Bob can read the original.
+    expect((await b.j("get", f.page.id)).page.forked_from.version.number).toBe(1);
+    await a.j("ungrant", id, "@bob");
+    expect((await b.j("get", f.page.id)).page.forked_from).toBeNull();
+    expect((await b.awiki("fork", "--help")).stdout).toContain(
+      "Usage: awiki fork <page>[@version]",
+    );
+  }, 60_000);
 });

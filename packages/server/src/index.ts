@@ -17,6 +17,7 @@ import { contentAccessRoutes, unlockLimiter } from "./routes/content-access.js";
 import { eventRoutes } from "./routes/events.js";
 import { exportRoutes } from "./routes/exports.js";
 import { folderRoutes } from "./routes/folders.js";
+import { forkRoutes } from "./routes/forks.js";
 import { grantRoutes } from "./routes/grants.js";
 import { handoffRoutes } from "./routes/handoffs.js";
 import { inviteLimiter, inviteRoutes } from "./routes/invites.js";
@@ -92,6 +93,7 @@ export function createApp(given?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
     handoffRoutes(app, deps, tail);
     notificationRoutes(app, deps);
     pageRoutes(app, deps);
+    forkRoutes(app, deps);
     versionRoutes(app, deps);
     readsRoutes(app, deps);
     assetRoutes(app, deps);

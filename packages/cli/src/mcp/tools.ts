@@ -177,6 +177,15 @@ export const TOOLS: ToolDef[] = [
     annotations: { destructiveHint: false },
   },
   {
+    name: "fork_page",
+    title: "Fork a page",
+    command: "fork",
+    about:
+      "Makes a private copy of a page (or of one older version, with `page` ending in @3) for the user to change; the original is not changed or told. The new page's id is page.id in the result; publish to it as to any page of theirs.",
+    positionals: [PAGE],
+    annotations: { destructiveHint: false },
+  },
+  {
     name: "share_page",
     title: "Change who can open a page",
     command: "share",

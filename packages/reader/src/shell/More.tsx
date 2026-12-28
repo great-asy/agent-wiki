@@ -3,6 +3,7 @@ import type { ShellInput } from "../input.js";
 import type { ShellMessage } from "../protocol.js";
 import { ApiError, type Pdf, requestPdf } from "./api.js";
 import { Files, sizeLabel } from "./Files.js";
+import { ForkedFrom, ForkPanel } from "./Fork.js";
 import { Icon } from "./Icon.js";
 import { Reads } from "./Reads.js";
 import "./more.css";
@@ -15,7 +16,7 @@ export { sizeLabel, usedIn } from "./Files.js";
  * with the CLI.
  */
 
-type View = "menu" | "pdf" | "files";
+type View = "menu" | "pdf" | "files" | "fork";
 
 export type PdfState =
   | { step: "options" }
@@ -39,6 +40,8 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
   const button = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const { page, version } = input;
+  // Signed-in readers of a page on the server; web apps can't be forked (D55).
+  const forkable = input.viewer.me !== null && !input.local && version.kind !== "app";
 
   // Another version on screen needs another file.
   useEffect(() => setPdf({ step: "options" }), [version.id]);
@@ -105,7 +108,13 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
           class={`awiki-more-menu ${view}`}
           role="dialog"
           aria-label={
-            view === "files" ? "Files on this page" : view === "pdf" ? "Save as PDF" : "More"
+            view === "files"
+              ? "Files on this page"
+              : view === "pdf"
+                ? "Save as PDF"
+                : view === "fork"
+                  ? "Fork this version"
+                  : "More"
           }
         >
           {view === "menu" && (
@@ -122,6 +131,12 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
                 <Icon name="link" />
                 {copied ? "Copied" : "Copy address"}
               </button>
+              {forkable && (
+                <button type="button" class="item" onClick={() => setView("fork")}>
+                  <Icon name="file" />
+                  Fork this version
+                </button>
+              )}
               <p class="info">
                 {version.author.display_name}
                 <br />v{version.number},{" "}
@@ -129,6 +144,7 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
                   dateStyle: "medium",
                   timeStyle: "short",
                 })}
+                <ForkedFrom input={input} />
                 {/* Read counts (D54) are for signed-in readers only. */}
                 {input.viewer.me && <Reads pageId={page.id} />}
               </p>
@@ -136,6 +152,7 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
           )}
           {view === "pdf" && <SavePdf input={input} state={pdf} set={setPdf} send={send} />}
           {view === "files" && <Files input={input} close={close} />}
+          {view === "fork" && <ForkPanel input={input} />}
         </div>
       )}
     </div>

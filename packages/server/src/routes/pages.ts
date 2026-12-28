@@ -17,7 +17,13 @@ import { requireUser } from "../http/auth.js";
 import { encodeCursor, pageQuery } from "../http/body.js";
 import type { AppDeps, AppEnv } from "../http/env.js";
 import { idempotentWrite } from "../http/idempotent.js";
-import { DISPLAY_DEFAULTS, displayOf, pageJson, versionJson } from "../http/page-json.js";
+import {
+  DISPLAY_DEFAULTS,
+  displayOf,
+  pageJson,
+  pagesJson,
+  versionJson,
+} from "../http/page-json.js";
 import { loadPage, notFound, parseVersionSelector, resolveVersion } from "../http/pages.js";
 import {
   parseCreate,
@@ -164,11 +170,12 @@ export function pageRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       ...(cursor ? { after: { at: cursor.u, id: cursor.i } } : {}),
     });
     const page = rows.slice(0, limit);
-    const items = [];
+    const found = [];
     for (const row of page) {
       const loaded = await loadPageAccess(ctx, actor, row.id);
-      if (loaded) items.push(await pageJson(ctx, deps.config, actor, loaded.page, loaded.access));
+      if (loaded) found.push(loaded);
     }
+    const items = await pagesJson(ctx, deps.config, actor, found);
     const last = page[page.length - 1];
     return c.json({
       items,

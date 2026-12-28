@@ -1,5 +1,5 @@
 /** `/assets`, `/assets/:id`, `/assets/:id/content`, `/pages/:id/assets` (§14.1, D44). */
-import { API_PREFIX, AwikiError, assetUrl, editDenial, isId } from "@awiki/core";
+import { type Actor, API_PREFIX, AwikiError, assetUrl, editDenial, isId } from "@awiki/core";
 import type { Context, Hono } from "hono";
 import { sha256Hex } from "../blobs/index.js";
 import type { AssetsTable } from "../db/schema.js";
@@ -25,7 +25,7 @@ import {
 } from "../store/assets.js";
 import { recordBlob } from "../store/blobs.js";
 import type { Ctx } from "../store/context.js";
-import { loadPageAccess } from "../store/pages.js";
+import { loadPageAccess, readablePageIds } from "../store/pages.js";
 import { getPersonalSpace, getSpace } from "../store/spaces.js";
 import { readCtx, transaction } from "../store/tx.js";
 import { getUser } from "../store/users.js";
@@ -45,12 +45,18 @@ function invalid(field: string, message: string): AwikiError {
   return new AwikiError("invalid_argument", message, { details: { field, reason: "invalid" } });
 }
 
-async function assetJson(ctx: Ctx, a: AssetsTable) {
+/**
+ * `Asset`. `page_id` only to callers who can read that page, `null` otherwise
+ * (D55): a fork shows its source's assets, and a reader of the fork must not
+ * learn the source's id from them (hard rule 9). `readable` comes from
+ * `readablePagesOf`, once for a whole list.
+ */
+async function assetJson(ctx: Ctx, a: AssetsTable, readable: ReadonlySet<string>) {
   const owner = await getUser(ctx, a.owner_id);
   return {
     id: a.id,
     url: assetUrl(a.id),
-    page_id: a.page_id,
+    page_id: a.page_id !== null && readable.has(a.page_id) ? a.page_id : null,
     filename: a.filename,
     alt: a.alt,
     mime: a.mime,
@@ -61,6 +67,19 @@ async function assetJson(ctx: Ctx, a: AssetsTable) {
       : { id: a.owner_id, handle: "unknown", display_name: "Unknown user" },
     created_at: a.created_at,
   };
+}
+
+/** Which of the assets' pages `actor` can read, in one query. */
+function readablePagesOf(ctx: Ctx, actor: Actor, rows: AssetsTable[]): Promise<Set<string>> {
+  return readablePageIds(
+    ctx,
+    actor,
+    rows.flatMap((a) => (a.page_id === null ? [] : [a.page_id])),
+  );
+}
+
+async function oneAssetJson(ctx: Ctx, actor: Actor, a: AssetsTable) {
+  return assetJson(ctx, a, await readablePagesOf(ctx, actor, [a]));
 }
 
 function filenameOf(raw: string | undefined): string | null {
@@ -114,7 +133,7 @@ export function assetRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
           pageId: page?.id ?? null,
           ownerId: auth.user.id,
         });
-        if (same) return { asset: await assetJson(tx, same), created: false };
+        if (same) return { asset: await oneAssetJson(tx, actor, same), created: false };
         const limit = spaceQuota(deps.config, space);
         const used = await spaceBytes(tx, space.id);
         if (used + bytes.length > limit)
@@ -130,7 +149,7 @@ export function assetRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
           spaceId: space.id,
           pageId: page?.id ?? null,
         });
-        return { asset: await assetJson(tx, row), created: true };
+        return { asset: await oneAssetJson(tx, actor, row), created: true };
       },
       deps.clock,
     );
@@ -146,15 +165,18 @@ export function assetRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       limit,
       ...(cursor ? { cursor } : {}),
     });
+    const items = rows.slice(0, limit);
+    const readable = await readablePagesOf(ctx, auth.actor, items);
     return c.json({
-      items: await Promise.all(rows.slice(0, limit).map((a) => assetJson(ctx, a))),
+      items: await Promise.all(items.map((a) => assetJson(ctx, a, readable))),
       next_cursor: nextCursor(rows, limit),
     });
   });
 
   app.get(`${P}/pages/:page_id/assets`, async (c) => {
     const ctx = read();
-    const { page } = await loadPage(ctx, c.get("auth").actor, c.req.param("page_id"), "read");
+    const actor = c.get("auth").actor;
+    const { page } = await loadPage(ctx, actor, c.req.param("page_id"), "read");
     const { limit, cursor } = pageQuery<AssetCursor>(c);
     const rows = await listAssets(ctx, {
       pageId: page.id,
@@ -167,12 +189,13 @@ export function assetRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       page.id,
       items.map((a) => a.id),
     );
+    const readable = await readablePagesOf(ctx, actor, items);
     return c.json({
       items: await Promise.all(
         items.map(async (a) => {
           const versions = used.get(a.id) ?? [];
           return {
-            ...(await assetJson(ctx, a)),
+            ...(await assetJson(ctx, a, readable)),
             use: {
               live: versions[0] === page.live_number,
               versions: versions.slice(0, MAX_USED_VERSIONS),
@@ -186,7 +209,7 @@ export function assetRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
 
   app.get(`${P}/assets/:asset_id`, async (c) => {
     const ctx = read();
-    return c.json(await assetJson(ctx, await readable(c, ctx)));
+    return c.json(await oneAssetJson(ctx, c.get("auth").actor, await readable(c, ctx)));
   });
 
   app.get(`${P}/assets/:asset_id/content`, async (c) => {

@@ -2,6 +2,7 @@ import { VERSION } from "@awiki/core";
 import { KB_HELP } from "./commands/kb.js";
 import { WEBHOOK_HELP } from "./commands/webhook.js";
 import { ASSETS_HELP } from "./help-assets.js";
+import { FORK_HELP } from "./help-fork.js";
 import { HANDOFF_HELP } from "./help-handoff.js";
 import { MANAGE_HELP } from "./help-manage.js";
 import { MCP_HELP } from "./help-mcp.js";
@@ -59,6 +60,7 @@ Commands:
   grant <page> <u>   Give someone read or edit access (ungrant removes it)
   share-link <page>  Make a link that gives one page to whoever opens it; ls, revoke, redeem
   access             Ask for access to a page; pending and decide for managers
+  fork <page>        Copy a version of a page into a new private page of yours
   mv <page>          Rename a page or move it to another space
   delete <page>      Move a page to the trash (--yes); restore <page> brings it back
   setup skills       Teach your coding agents to use awiki; setup hooks tells
@@ -184,6 +186,7 @@ Examples:
   ...NOTIFICATIONS_HELP,
   ...READ_HELP,
   ...MANAGE_HELP,
+  ...FORK_HELP,
   ...HANDOFF_HELP,
   ...REVIEW_HELP,
   ...SEARCH_HELP,

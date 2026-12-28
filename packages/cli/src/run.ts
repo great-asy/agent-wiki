@@ -25,6 +25,7 @@ import {
 } from "./commands/comment.js";
 import { DISPLAY_FLAGS, display, OPEN_FLAGS, open } from "./commands/display.js";
 import { FOLDER_FLAGS, folder } from "./commands/folder.js";
+import { FORK_FLAGS, fork } from "./commands/fork.js";
 import { HANDOFF_FLAGS, handoff, WATCH_FLAGS, watch } from "./commands/handoff.js";
 import { HOOK_FLAGS, hook } from "./commands/hook.js";
 import { KB_FLAGS, kb } from "./commands/kb.js";
@@ -136,6 +137,7 @@ export const COMMANDS: Record<string, { flags: FlagSpec; run: Command }> = {
   ungrant: { flags: UNGRANT_FLAGS, run: ungrant },
   "share-link": { flags: SHARE_LINK_FLAGS, run: shareLink },
   access: { flags: ACCESS_FLAGS, run: access },
+  fork: { flags: FORK_FLAGS, run: fork },
   mv: { flags: MV_FLAGS, run: mv },
   delete: { flags: DELETE_FLAGS, run: deleteCommand },
   restore: { flags: RESTORE_FLAGS, run: restore },

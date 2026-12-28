@@ -1,4 +1,5 @@
 import { expect } from "vitest";
+import type { ServerConfig } from "../../src/index.js";
 import type { Engine } from "../store/harness.js";
 import { uniq } from "../store/harness.js";
 import { CONFIG, ORIGIN, useApp } from "./app.js";
@@ -13,8 +14,8 @@ export const SHARING_CONFIG = {
 let ip = 0;
 
 /** The app plus people, pages and polling helpers for the sharing tests (D38). */
-export function useSharing(engine: Engine) {
-  const a = useApp(engine, SHARING_CONFIG);
+export function useSharing(engine: Engine, config: ServerConfig = SHARING_CONFIG) {
+  const a = useApp(engine, config);
 
   async function person(role: "admin" | "member" | "visitor" = "member") {
     const u = await a.user({ role });

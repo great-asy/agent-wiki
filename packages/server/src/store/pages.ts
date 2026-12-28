@@ -1,6 +1,7 @@
 import {
   type Actor,
   AwikiError,
+  canRead,
   newId,
   type PageAccess,
   type PermissionTables,
@@ -34,6 +35,43 @@ export async function loadPageAccess(
     .executeTakeFirst();
   if (!row) return null;
   return { page, access: toPageAccess(row) };
+}
+
+/** Ids per `… in (…)`. */
+const BATCH = 500;
+
+/**
+ * The actor's access to each of `ids` that exists, through the shared loader
+ * (D5), with one query per 500 ids: for lists that would otherwise call
+ * `loadPageAccess` once a row.
+ */
+export async function pageAccessMap(
+  ctx: Ctx,
+  actor: Actor,
+  ids: Iterable<string>,
+): Promise<Map<string, PageAccess>> {
+  const unique = [...new Set(ids)];
+  const out = new Map<string, PageAccess>();
+  for (let i = 0; i < unique.length; i += BATCH) {
+    const rows = await selectPageAccess(permissionDb(ctx), actor)
+      .where("pages.id", "in", unique.slice(i, i + BATCH))
+      .execute();
+    for (const row of rows) out.set(row.id, toPageAccess(row));
+  }
+  return out;
+}
+
+/** Of `ids`, the pages `actor` can read now (`canRead`), batched as `pageAccessMap`. */
+export async function readablePageIds(
+  ctx: Ctx,
+  actor: Actor,
+  ids: Iterable<string>,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const [id, access] of await pageAccessMap(ctx, actor, ids)) {
+    if (canRead(actor, access)) out.add(id);
+  }
+  return out;
 }
 
 export type SlugState =

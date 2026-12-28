@@ -17,6 +17,11 @@ export interface ShellInput {
     visibility: "private" | "password" | "internal" | "public";
     /** Links to outside work, http(s) only (§15.6). Absent: none. */
     links?: PageLink[];
+    /**
+     * Where this fork came from (D55), sent only while the viewer can read the
+     * source. Absent or null: not a fork, or not one the viewer may know about.
+     */
+    forked_from?: ForkSource | null;
   };
   version: {
     id: string;
@@ -59,6 +64,23 @@ function parseLinks(raw: unknown): PageLink[] {
     const url = str(l?.url, 2048);
     return rel !== null && url !== null && isHttpUrl(url) ? [{ rel, url }] : [];
   });
+}
+
+export interface ForkSource {
+  page: { id: string; address: string };
+  version: { id: string; number: number };
+}
+
+function parseForkSource(raw: unknown): ForkSource | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as { page?: Record<string, unknown>; version?: Record<string, unknown> };
+  const id = str(r.page?.id, 64);
+  const address = str(r.page?.address, 1000);
+  const vid = str(r.version?.id, 64);
+  const n = r.version?.number;
+  if (id === null || address === null || vid === null) return null;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1) return null;
+  return { page: { id, address }, version: { id: vid, number: n } };
 }
 
 export interface ViewerInput {
@@ -154,8 +176,16 @@ export function parseShellInput(raw: unknown): ShellInput | null {
   ) {
     return null;
   }
+  const forkedFrom = parseForkSource(page.forked_from);
   return {
-    page: { id, title, address, visibility, links: parseLinks(page.links) },
+    page: {
+      id,
+      title,
+      address,
+      visibility,
+      links: parseLinks(page.links),
+      ...(forkedFrom ? { forked_from: forkedFrom } : {}),
+    },
     version: {
       id: vid,
       number,

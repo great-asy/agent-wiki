@@ -2,6 +2,7 @@
 import { type Actor, API_PREFIX, canEdit, canManage, canRead, type PageAccess } from "@awiki/core";
 import type { ServerConfig } from "../config.js";
 import type { PagesTable, VersionsTable } from "../db/schema.js";
+import { type ForkSourceRef, forkSourceJson, forkSourcesJson } from "../fork.js";
 import type { Ctx } from "../store/context.js";
 import { coverVersion } from "../store/exports.js";
 import { getPageLinks } from "../store/page-links.js";
@@ -37,12 +38,17 @@ async function userRefById(ctx: Ctx, id: string) {
   return u ? userRef(u) : { id, handle: "unknown", display_name: "Unknown user" };
 }
 
+/**
+ * `forkedFrom`: this page's `forked_from` when the caller already looked it up
+ * for a whole list (`pagesJson`); looked up here otherwise.
+ */
 export async function pageJson(
   ctx: Ctx,
   config: ServerConfig,
   actor: Actor,
   page: PagesTable,
   access: PageAccess,
+  forkedFrom?: ForkSourceRef | null,
 ) {
   const space = await getSpace(ctx, page.space_id);
   const spaceName = space?.name ?? "unknown";
@@ -62,6 +68,7 @@ export async function pageJson(
     links: await getPageLinks(ctx, page.id),
     cover: cover ? `${API_PREFIX}/pages/${page.id}/cover?version=${cover.number}` : null,
     live: page.live_version_id ? { id: page.live_version_id, number: page.live_number } : null,
+    forked_from: forkedFrom === undefined ? await forkSourceJson(ctx, actor, page.id) : forkedFrom,
     created_at: page.created_at,
     updated_at: page.updated_at,
     deleted_at: page.deleted_at,
@@ -72,6 +79,25 @@ export async function pageJson(
       manage: canManage(actor, access),
     },
   };
+}
+
+/** `pageJson` for a list, with `forked_from` looked up once for all of it. */
+export async function pagesJson(
+  ctx: Ctx,
+  config: ServerConfig,
+  actor: Actor,
+  loaded: { page: PagesTable; access: PageAccess }[],
+) {
+  const from = await forkSourcesJson(
+    ctx,
+    actor,
+    loaded.map((l) => l.page.id),
+  );
+  const out = [];
+  for (const l of loaded) {
+    out.push(await pageJson(ctx, config, actor, l.page, l.access, from.get(l.page.id) ?? null));
+  }
+  return out;
 }
 
 /** `provenance` only for the page's managers and the version's author (§7.6). */
