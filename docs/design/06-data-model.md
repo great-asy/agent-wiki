@@ -353,7 +353,7 @@ CREATE TABLE blob_uploads (                      -- files are sent ahead of the 
 
 ### Suggested edits (v0.6)
 
-`0025_suggestions` (D56, §11.8): `suggestions` (`sg_…`), one per thread, with the original `version_id` and the quote's span in its stored body (`source_start`, `source_end`), the `replacement`, `state` in `open | accepted | declined | withdrawn`, who decided and when, and `result_version_id` exactly when accepted. The original and the result are versions of the same page (composite foreign keys to `versions (page_id, id)`), and the thread is a root of that page anchored on the original version (composite foreign key to a new unique index `comments (page_id, id, anchor_version_id)`, which replies can't match). It grants no access; it goes with its page on purge.
+`0025_suggestions` (D56, §11.8): `suggestions` (`sg_…`), one per thread, with the original `version_id` and the quote's span in its stored body (`source_start`, `source_end`), the `replacement` (NULL once the thread's root is deleted, never while open), `state` in `open | accepted | declined | withdrawn`, who decided, when and why (a decline needs a reason), `result_version_id` exactly when accepted, and `target_version_id`, `target_start`, `target_end` when accepted on a target an editor confirmed on the live version (#220). The original, the result and the target are versions of the same page (composite foreign keys to `versions (page_id, id)`), and the thread is a root of that page anchored on the original version (composite foreign key to a new unique index `comments (page_id, id, anchor_version_id)`, which replies can't match). It grants no access; it goes with its page on purge.
 
 ### PDFs and covers (v0.4)
 

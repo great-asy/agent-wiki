@@ -135,7 +135,8 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
         .insertInto("reactions")
         .values({ comment_id: reply, user_id: otherId, name: "+1", created_at: now })
         .execute();
-      // A suggested edit on the root's thread (D56), accepted as the same version for the test.
+      // A suggested edit on the root's thread (D56), accepted on a confirmed target, all on
+      // the same version for the test, so every version it names is purged with the page.
       await q
         .insertInto("suggestions")
         .values({
@@ -154,6 +155,9 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
           decision_note: null,
           decided_at: now,
           result_version_id: version.id,
+          target_version_id: version.id,
+          target_start: 0,
+          target_end: 1,
           created_at: now,
           updated_at: now,
         })

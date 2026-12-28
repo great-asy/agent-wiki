@@ -30,6 +30,8 @@ Each skill shows real commands with `--json`, the failure modes and recovery, an
 | `list_comments`, `add_comment`, `resolve_thread` | `comments`, `comment`, `comment --resolve` |
 | `watch_handoffs`, `update_handoff` | `watch --once`, `handoff …` |
 | `share_page`, `grant_access` | `share`, `grant` |
+| `suggest_edit`, `list_suggestions`, `show_suggestion` (v0.6, D56) | `suggestion create`, `suggestion ls`, `suggestion show [--compare]` |
+| `accept_suggestion`, `decline_suggestion`, `withdraw_suggestion` (v0.6, D56) | `suggestion accept`, `suggestion decline`, `suggestion withdraw` |
 
 Tool descriptions and parameters are generated from the CLI's help text and flag tables, so they cannot drift; a test fails when a command gets a flag that is neither offered nor left out on purpose. A tool call runs the command itself in the same process, with `--json`: results, errors and untrusted marking are the CLI's. The result is both `structuredContent` and text; a failed command is a result with `isError: true` holding the error object, so the model can act on `hint` and `next`. Deleting is not offered.
 

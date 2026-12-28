@@ -466,7 +466,8 @@ export interface SuggestionsTable {
   /** Where the quote is in the original body (UTF-16 code units, end exclusive). */
   source_start: number;
   source_end: number;
-  replacement: string;
+  /** As written; null once the thread's root is deleted (never while open). */
+  replacement: string | null;
   state: "open" | "accepted" | "declined" | "withdrawn";
   created_by: string;
   token_id: string | null;
@@ -476,6 +477,10 @@ export interface SuggestionsTable {
   decided_at: number | null;
   /** The version accepting made or kept; set exactly when `accepted`. */
   result_version_id: string | null;
+  /** Accepted on a target an editor confirmed (#220): that live version and the span there. */
+  target_version_id: string | null;
+  target_start: number | null;
+  target_end: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -794,6 +799,9 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "decision_note",
     "decided_at",
     "result_version_id",
+    "target_version_id",
+    "target_start",
+    "target_end",
     "created_at",
     "updated_at",
   ],

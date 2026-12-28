@@ -50,8 +50,8 @@ awiki
 ├─ pdf <page> [-o out.pdf] [--version N] [--paper A4] [--landscape]              [0.4]
 ├─ mcp                                                [0.4]  §17.3
 ├─ kb mount <space|folder> <dir> · kb sync [<dir>] · kb ls · kb unmount <dir>     [0.5]  §13.5
-├─ suggest <page>[@version] --quote … [--prefix …] [--suffix …] [--slide N] --replace … [--body …] · suggestions <page> [--state s] [--applies]   [0.6]  §11.8, D56
-├─ suggestion show <sg_> [--compare] · suggestion accept <sg_> --base <v> [--note …] [--decision-note …] [--keep-open] · suggestion decline <sg_> [--note …] [--keep-open] · suggestion withdraw <sg_> [--keep-open]   [0.6]  D56
+├─ suggestion create <page>[@version] --quote … [--prefix …] [--suffix …] [--slide N] --replace … [--body …] · suggestion ls <page> [--state s] [--version v] [--applies] · suggestion show <sg_> [--compare]   [0.6]  §11.8, D56
+├─ suggestion accept <sg_> --base <v> [--target <start>:<end> | --target-quote … [--target-prefix …] [--target-suffix …]] [--version-note …] [--decision-note …] [--keep-open] · suggestion decline <sg_> --reason … [--keep-open] · suggestion withdraw <sg_> [--note …] [--keep-open]   [0.6]  D56
 ├─ fork <page>[@version] [--space s] [--slug s] [--title t] [--folder "<path>"]   [0.7]  §7.10, D55
 ├─ proposal create <fork> [--head N] [--note …] · proposal ls <page> [--as target|fork] [--state s] · proposal show <mp_> [--compare] [--rendered] · proposal pull <mp_> [--merged] [--out f] [--assets dir]   [0.7]  D55
 ├─ proposal update <mp_> --head N [--note …] · proposal accept <mp_> --head <v> --base <v> [--file f] [--title …] [--note …] · proposal reject <mp_> --head <v> [--note …] · proposal withdraw <mp_>   [0.7]  D55

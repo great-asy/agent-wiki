@@ -4,12 +4,15 @@ import { parse } from "yaml";
 import { merge3 } from "../src/diff/index.js";
 import { MERGE_STATUSES } from "../src/forks.js";
 import { ID_PREFIXES } from "../src/ids.js";
+import { SUGGESTION_TARGET_STATUSES } from "../src/suggestion-locate.js";
 import {
+  decisionNoteRefusal,
   nextSuggestionState,
   replacementRefusal,
   replacementSource,
   SUGGESTABLE_KINDS,
   SUGGESTION_ANCHOR_REFUSALS,
+  SUGGESTION_CONFLICT_REASONS,
   SUGGESTION_DECISION_NOTE_MAX,
   SUGGESTION_REPLACEMENT_MAX,
   SUGGESTION_REPLACEMENT_REFUSALS,
@@ -77,7 +80,10 @@ describe("suggested-edit contract (D56)", () => {
     expect(schemas.SuggestionReplacement.maxLength).toBe(SUGGESTION_REPLACEMENT_MAX);
     expect(schemas.SuggestionDecisionNote.maxLength).toBe(SUGGESTION_DECISION_NOTE_MAX);
     expect(schemas.SuggestionId.pattern).toBe(`^${ID_PREFIXES.suggestion}_[0-9a-hjkmnp-tv-z]{12}$`);
-    expect(schemas.SuggestionComparison.properties.status.enum).toEqual([...MERGE_STATUSES]);
+    expect(schemas.SuggestionComparison.properties.status.oneOf[0].enum).toEqual([
+      ...MERGE_STATUSES,
+    ]);
+    expect(schemas.SuggestionTargetStatus.enum).toEqual([...SUGGESTION_TARGET_STATUSES]);
     const check = /state\s+TEXT NOT NULL CHECK \(state IN \(([^)]*)\)\)/.exec(migration)?.[1];
     expect(check?.split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual([
       ...SUGGESTION_STATES,
@@ -99,14 +105,47 @@ describe("suggested-edit contract (D56)", () => {
     expect(sql).toContain(
       "FOREIGN KEY (page_id, result_version_id) REFERENCES versions (page_id, id)",
     );
+    expect(sql).toContain(
+      "FOREIGN KEY (page_id, target_version_id) REFERENCES versions (page_id, id)",
+    );
   });
 
-  it("names a CLI command for every operation", () => {
-    for (const [name, o] of OPS)
-      expect(o.description, name).toMatch(/CLI `awiki (suggest|suggestions|suggestion) /);
-    expect(op("/pages/{page_id}/suggestions", "post").description).toContain(
-      "awiki suggest <page>[@version]",
+  it("clears the replacement in storage, and needs a reason to decline, in the schema", () => {
+    const sql = migration.replace(/\s+/g, " ");
+    // Nullable, so deleting the root can clear it; never null while open.
+    expect(sql).toMatch(/ replacement TEXT, /);
+    expect(sql).toContain("CHECK (replacement IS NOT NULL OR state <> 'open')");
+    expect(sql).toContain(
+      "CHECK (state <> 'declined' OR (decision_note IS NOT NULL AND TRIM(decision_note) <> ''))",
     );
+    expect(sql).toContain("CHECK (target_version_id IS NULL OR state = 'accepted')");
+  });
+
+  it("names one `awiki suggestion` command and one MCP tool for every operation (#221)", () => {
+    const tools: Record<string, string> = {
+      "GET /pages/{page_id}/suggestions": "suggestion ls <page>",
+      "POST /pages/{page_id}/suggestions": "suggestion create <page>[@version]",
+      "GET …": "suggestion show <sg_>",
+      "GET …/compare": "suggestion show <sg_> --compare",
+      "POST …/accept": "suggestion accept <sg_> --base",
+      "POST …/decline": "suggestion decline <sg_> --reason",
+      "POST …/withdraw": "suggestion withdraw <sg_>",
+    };
+    const mcp: Record<string, string> = {
+      "GET /pages/{page_id}/suggestions": "list_suggestions",
+      "POST /pages/{page_id}/suggestions": "suggest_edit",
+      "GET …": "show_suggestion",
+      "GET …/compare": "show_suggestion",
+      "POST …/accept": "accept_suggestion",
+      "POST …/decline": "decline_suggestion",
+      "POST …/withdraw": "withdraw_suggestion",
+    };
+    for (const [name, o] of OPS) {
+      const d = flat(o.description);
+      expect(d, name).toContain(`CLI \`awiki ${tools[name]}`);
+      expect(d, name).toContain(`MCP \`${mcp[name]}\``);
+      expect(d, name).not.toMatch(/awiki suggest |awiki suggestions /);
+    }
   });
 
   it("takes an Idempotency-Key on every write and says when it replayed", () => {
@@ -157,7 +196,16 @@ describe("suggested-edit contract (D56)", () => {
   it("shows the suggestion to readers, tied to one version and span, accepted exactly with a result", () => {
     const s = schemas.Suggestion;
     expect(s.additionalProperties).toBe(false);
-    for (const k of ["version", "source", "replacement", "thread", "author", "result", "kind"])
+    for (const k of [
+      "version",
+      "source",
+      "replacement",
+      "thread",
+      "author",
+      "result",
+      "kind",
+      "target",
+    ])
       expect(s.required, k).toContain(k);
     expect(s.properties.version).toMatchObject(ref("VersionRef"));
     expect(s.properties.source).toEqual(ref("SourceSpan"));
@@ -182,6 +230,17 @@ describe("suggested-edit contract (D56)", () => {
     expect(req.properties).not.toHaveProperty("replacement");
     expect(req.properties).not.toHaveProperty("content");
     expect(req.properties.base_version).toMatchObject(ref("VersionId"));
+    // The version's note and the decision's note have different names.
+    expect(req.properties).not.toHaveProperty("note");
+    expect(req.properties.version_note.maxLength).toBe(200);
+    expect(req.properties.decision_note).toEqual(ref("SuggestionDecisionNote"));
+    // A target an editor confirms (#220): a span from compare, or a quote on the base.
+    expect(req.properties.target).toMatchObject(ref("ConfirmedTarget"));
+    const confirmed = schemas.ConfirmedTarget.oneOf;
+    expect(confirmed.map((o: { required: string[] }) => o.required)).toEqual([
+      ["source"],
+      ["anchor"],
+    ]);
     const accept = op(`${SG}/accept`, "post");
     expect(Object.keys(accept.responses)).toEqual(expect.arrayContaining(["200", "201", "409"]));
     const ex = examples(accept, "409");
@@ -190,15 +249,66 @@ describe("suggested-edit contract (D56)", () => {
       reason: "merge_conflict",
       suggestion: { state: "open" },
     });
+    const conflict = ex.merge_conflict?.value.error as unknown as {
+      next: string[];
+      details: { suggestion: { target: string } };
+    };
+    expect(SUGGESTION_TARGET_STATUSES as readonly unknown[]).toContain(
+      conflict.details.suggestion.target,
+    );
     expect(ex.merge_conflict?.value.error.details.conflicts).toBeGreaterThan(0);
     expect(ex.merge_conflict?.value.error.details).not.toHaveProperty("proposal");
+    // The conflict is actionable: compare, then accept with a target, or decline with a reason.
+    const next = conflict.next.join(" ");
+    expect(next).toContain("--compare");
+    expect(next).toContain("--target");
+    expect(next).toContain("decline");
+    expect(ex.kind_changed?.value.error.details.reason).toBe("kind_changed");
+    const target400 = examples(accept, "400");
+    expect(target400.target_ambiguous?.value.error.details).toEqual({
+      field: "target",
+      reason: "quote_ambiguous",
+    });
     expect(ex.suggestion_state?.value.error.details).toMatchObject({
       reason: "suggestion_state",
       suggestion: { state: "accepted", result: { number: 5 } },
     });
     expect(flat(accept.description)).toContain("never a second version");
+    expect(flat(accept.description)).toContain(
+      "a declined or withdrawn (revoked) suggestion is never applied",
+    );
     for (const decide of [op(`${SG}/decline`, "post"), op(`${SG}/withdraw`, "post")])
       expect(decide.responses["409"]).toEqual(response("Conflict"));
+  });
+
+  it("declines only with a reason", () => {
+    const decline = op(`${SG}/decline`, "post");
+    expect(decline.requestBody?.content["application/json"]?.schema).toEqual(
+      ref("DeclineSuggestionRequest"),
+    );
+    const req = schemas.DeclineSuggestionRequest;
+    expect(req.required).toEqual(["decision_note"]);
+    expect(req.additionalProperties).toBe(false);
+    expect(new RegExp(req.properties.decision_note.pattern).test("   ")).toBe(false);
+    expect(new RegExp(req.properties.decision_note.pattern).test("dup of sg_x")).toBe(true);
+    expect(schemas).not.toHaveProperty("DecideSuggestionRequest");
+  });
+
+  it("compares the suggestion apart from what changed since, in every state (#219)", () => {
+    const c = schemas.SuggestionComparison;
+    expect(c.additionalProperties).toBe(false);
+    for (const k of ["proposed", "since", "status", "changes", "conflicts", "target", "state"])
+      expect(c.required, k).toContain(k);
+    expect(c.properties.target.oneOf).toEqual([ref("SuggestionTarget"), { type: "null" }]);
+    expect(c.if.properties.state).toEqual({ const: "open" });
+    for (const k of ["live", "since", "status", "changes", "target"])
+      expect(c.else.properties[k], k).toEqual({ type: "null" });
+    expect(c.else.properties).not.toHaveProperty("proposed");
+    // Closed suggestions can be compared: no `409 suggestion_state` from compare.
+    expect(flat(op(`${SG}/compare`, "get").description)).toContain("Closed suggestions");
+    const t = schemas.SuggestionTarget;
+    expect(t.required).toEqual(["status", "matches", "region"]);
+    expect(t.properties.matches.maxItems).toBe(20);
   });
 
   it("records the suggestion in the new version's provenance, and nothing else of it", () => {
@@ -233,8 +343,12 @@ describe("suggested-edit contract (D56)", () => {
   });
 
   it("lists the new reasons in the spec and in docs/errors.md", () => {
-    expect(schemas.ConflictDetails.properties.reason.enum).toContain("suggestion_state");
-    expect(errorsDoc).toContain("| `suggestion_state` |");
+    for (const r of SUGGESTION_CONFLICT_REASONS) {
+      expect(schemas.ConflictDetails.properties.reason.enum, r).toContain(r);
+      expect(errorsDoc, r).toContain(`| \`${r}\` |`);
+      expect(errorsDoc, r).toContain(`"${r}"`);
+    }
+    expect(errorsDoc).toContain('field: "decision_note"` with `"required"`');
     expect(schemas.ConflictDetails.properties.suggestion.properties.id).toEqual(
       ref("SuggestionId"),
     );
@@ -277,19 +391,34 @@ describe("what a suggestion changes (D56)", () => {
   });
 
   it("refuses a replacement that changes nothing or spans lines; empty deletes", () => {
-    expect(replacementRefusal("18%", "18%")).toBe("no_changes");
-    expect(replacementRefusal("18%", "21%\n")).toBe("multiline_replacement");
-    expect(replacementRefusal("18%", "a\r\nb")).toBe("multiline_replacement");
-    expect(replacementRefusal("18%", `a${PS}b`)).toBe("multiline_replacement");
-    expect(replacementRefusal("18%", "")).toBeNull();
-    expect(replacementRefusal("18%", "21%")).toBeNull();
+    for (const kind of SUGGESTABLE_KINDS) {
+      expect(replacementRefusal(kind, "18%", "18%")).toBe("no_changes");
+      expect(replacementRefusal(kind, "18%", "21%\n")).toBe("multiline_replacement");
+      expect(replacementRefusal(kind, "18%", "a\r\nb")).toBe("multiline_replacement");
+      expect(replacementRefusal(kind, "18%", `a${PS}b`)).toBe("multiline_replacement");
+      expect(replacementRefusal(kind, "18%", "")).toBeNull();
+      expect(replacementRefusal(kind, "18%", "21%")).toBeNull();
+    }
   });
 
-  it("never adds markup to an HTML page, and inserts Markdown as written", () => {
+  it("never adds markup: HTML pages escape it, Markdown pages refuse raw HTML", () => {
     const evil = `<img src=x onerror="alert(1)"> & more`;
     expect(replacementSource("html", evil)).toBe(`&lt;img src=x onerror="alert(1)"&gt; &amp; more`);
     expect(replacementSource("slides", "<b>")).toBe("&lt;b&gt;");
+    expect(replacementRefusal("html", "x", evil)).toBeNull();
+    for (const raw of [evil, "</p>", "<!-- x -->", "<?php", "<!DOCTYPE html>", "<https://x.test>"])
+      expect(replacementRefusal("md", "x", raw), raw).toBe("html_in_replacement");
+    for (const ok of ["a < b", "<5%", "**21%**", "[the report](https://x.test/r)"])
+      expect(replacementRefusal("md", "x", ok), ok).toBeNull();
     expect(replacementSource("md", "**21%**")).toBe("**21%**");
+  });
+
+  it("declines only with a non-blank reason; accept and withdraw may leave it out", () => {
+    expect(decisionNoteRefusal("decline", undefined)).toBe("required");
+    expect(decisionNoteRefusal("decline", "  ")).toBe("required");
+    expect(decisionNoteRefusal("decline", "Already fixed in v6")).toBeNull();
+    expect(decisionNoteRefusal("accept", undefined)).toBeNull();
+    expect(decisionNoteRefusal("withdraw", null)).toBeNull();
   });
 
   it("applies the replacement at the stored span of the original body", () => {
