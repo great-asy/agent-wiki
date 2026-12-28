@@ -138,7 +138,15 @@ describe("merge3", () => {
         "c",
       ),
     );
-    expect(r.conflicts).toEqual([{ line: 2, ours: "ours\n", base: "b\n", theirs: "theirs\n" }]);
+    expect(r.conflicts).toEqual([
+      {
+        line: 2,
+        ours: "ours\n",
+        base: "b\n",
+        theirs: "theirs\n",
+        starts: { ours: 2, base: 2, theirs: 2 },
+      },
+    ]);
   });
 
   it("leaves the base out in merge style", () => {

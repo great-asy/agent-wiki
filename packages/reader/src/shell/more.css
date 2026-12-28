@@ -27,6 +27,30 @@
   width: 400px;
   padding: 0;
 }
+.awiki-more-menu.propose {
+  width: 320px;
+}
+.awiki-more-menu.review {
+  width: 520px;
+}
+.awiki-more-menu.propose textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 64px;
+  margin-top: 4px;
+  font: inherit;
+}
+.awiki-more-menu .awiki-diff {
+  max-height: 40vh;
+  margin: 0;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--awiki-line);
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: pre;
+}
 .awiki-more-menu .item {
   all: unset;
   display: flex;

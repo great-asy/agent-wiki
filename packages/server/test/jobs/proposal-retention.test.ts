@@ -50,8 +50,38 @@ for (const engine of ENGINES) {
       expect(t.clock.now() - closedAt).toBe(CLOSED_PROPOSAL_RETENTION_DAYS * DAY);
     });
 
-    it.todo(
-      "deletes a proposal withdrawn or rejected by hand at the same hour after it closed (#233)",
-    );
+    for (const state of ["rejected", "withdrawn"] as const) {
+      it(`deletes a proposal ${state} by hand exactly CLOSED_PROPOSAL_RETENTION_DAYS after it closed, and keeps accepted ones`, async () => {
+        const db = t.db();
+        const owner = (await makeUser(db, t.clock)).user;
+        const other = (await makeUser(db, t.clock)).user;
+        const { page, fork } = await seedPage(db, t.clock, owner.id, other.id);
+        t.clock.advance(5 * HOUR);
+        const closedAt = t.clock.now();
+        await transaction(
+          db,
+          (ctx) =>
+            ctx.q
+              .updateTable("merge_proposals")
+              .set({ state, closed_by: owner.id, closed_at: closedAt, updated_at: closedAt })
+              .where("fork_page_id", "=", fork.id)
+              .execute(),
+          t.clock,
+        );
+        t.clock.advance(CLOSED_PROPOSAL_RETENTION_DAYS * DAY - HOUR);
+        let r = await runCleanup({ db, clock: t.clock });
+        expect(r.merge_proposals).toBe(0);
+        expect(await count(db, "merge_proposals", "fork_page_id", fork.id)).toBe(1);
+
+        t.clock.advance(HOUR);
+        r = await runCleanup({ db, clock: t.clock });
+        expect(r.merge_proposals).toBe(1);
+        expect(await count(db, "merge_proposals", "fork_page_id", fork.id)).toBe(0);
+        // The accepted one (the page's own, to its source) stays while both pages exist.
+        expect(await count(db, "merge_proposals", "fork_page_id", page.id)).toBe(1);
+        // Both pages are untouched.
+        expect(await count(db, "pages", "id", fork.id)).toBe(1);
+      });
+    }
   });
 }

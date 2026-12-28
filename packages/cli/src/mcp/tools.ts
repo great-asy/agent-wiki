@@ -7,6 +7,7 @@
 import { AwikiError } from "@awiki/core";
 import type { FlagSpec } from "../args.js";
 import { COMMAND_HELP } from "../help.js";
+import { PROPOSAL_TOOLS } from "./tools-proposals.js";
 
 export interface ToolDef {
   name: string;
@@ -14,6 +15,8 @@ export interface ToolDef {
   command: string;
   /** Said before the command's own help. */
   about: string;
+  /** Fixed words before the positionals, like `create` in `awiki proposal create`. */
+  prefix?: string[];
   /** Words that always come first, like `done` in `awiki handoff done`. */
   positionals?: { name: string; about: string; required?: boolean; enum?: string[] }[];
   /** Flags always passed. */
@@ -205,6 +208,7 @@ export const TOOLS: ToolDef[] = [
     required: ["scope"],
     annotations: { destructiveHint: false, idempotentHint: true },
   },
+  ...PROPOSAL_TOOLS,
 ];
 
 /** What each option does where the command's help only names it in the usage line. */
@@ -234,6 +238,8 @@ const ENUMS: Record<string, string[]> = {
   "share_page.visibility": ["private", "password", "internal", "public"],
   "share_page.link": ["read", "edit"],
   "grant_access.scope": ["read", "edit"],
+  "list_proposals.as": ["target", "fork"],
+  "list_proposals.state": ["open", "accepted", "rejected", "withdrawn"],
 };
 
 const NUMBERS = new Set(["limit", "timeout"]);
@@ -364,7 +370,7 @@ export function commandLine(
     if (typeof v === "number" && Number.isFinite(v)) return String(v);
     throw invalid(`\`${name}\` must be a string.`, name);
   };
-  const words: string[] = [];
+  const words: string[] = [...(def.prefix ?? [])];
   for (const p of def.positionals ?? []) {
     const v = take(p.name);
     if (v === undefined) {

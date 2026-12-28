@@ -25,6 +25,8 @@ export interface MergeConflict {
   ours: string;
   base: string;
   theirs: string;
+  /** 1-based line in each input where the conflicting lines start (or would, when empty). */
+  starts: { ours: number; base: number; theirs: number };
 }
 
 export interface Merge3Result {
@@ -116,6 +118,7 @@ export function merge3(
         ours: join(oursLines, j, nj),
         base: join(baseLines, i, ni),
         theirs: join(theirsLines, k, nk),
+        starts: { ours: j + 1, base: i + 1, theirs: k + 1 },
       };
       conflicts.push(c);
       write(`<<<<<<< ${labels.ours}\n`);

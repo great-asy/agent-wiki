@@ -110,6 +110,21 @@ awiki publish plan.html --note "my changes" --json
 
 A lost answer is retried with the same request key, so one run never makes two forks; running `awiki fork` again makes another. Failures: exit 5 when they can't read the page (it looks the same as a page that doesn't exist), exit 4 when they can't create pages in `--space`, exit 2 with `details.reason` `unsupported_kind` for web app pages, exit 6 when `--slug` is taken. A failed fork leaves nothing behind, so fix the cause and run it again.
 
+### Proposing the fork back
+
+When the user wants their changes in the original, propose a version of the fork for merge. Its editors review it; they see that version, its title and the images it shows, nothing else of the fork:
+
+```sh
+awiki proposal create pg_9c2d4f6h8j0k --note "Fixed the latency numbers" --json
+awiki proposal ls pg_9c2d4f6h8j0k --as fork --json
+awiki proposal update mp_3n8q2w5e7r9t --head 3 --json
+awiki proposal withdraw mp_3n8q2w5e7r9t --json
+```
+
+Without `--head` (or `@N`) it proposes the fork's live version. Keep the `mp_…` id: it is how you withdraw it if the user later loses access to the original. `update --head` moves the proposal to a newer version of the fork; reviewers then compare again. You hear back as a `merge_proposal` result notification when an editor accepts or rejects it.
+
+Failures: exit 2 with `details.reason` `no_changes` when the version is the same as the merge base, or `head_not_newer` for an older head; exit 4 when they don't manage the fork; exit 6 with `proposal_open` when this fork already has an open proposal (update that one), or `fork_source_unavailable` when they can't read the original any more. `withdraw` answers the same for a proposal they can't see as for one that doesn't exist, and withdraws it only if it was open and theirs.
+
 ## When it fails
 
 Errors with `--json` are on stderr: `{ "error": { "code", "message", "hint", "next" } }`. `next` lists commands to run.

@@ -54,6 +54,7 @@ export function notificationRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
       handoff: handoff ?? null,
       version: n.version,
       scope: n.scope,
+      proposal: n.proposal,
     };
   }
 

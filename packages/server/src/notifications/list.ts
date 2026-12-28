@@ -7,11 +7,19 @@
  * then decides per event, and access is checked per page through the one read
  * predicate, before anything is counted or cut into pages.
  */
-import { type Actor, manageDenial, readDenial } from "@awiki/core";
+import {
+  type Actor,
+  type MergeProposalState,
+  manageDenial,
+  type PageAccess,
+  proposalViewDenial,
+  readDenial,
+} from "@awiki/core";
 import type { Selectable } from "kysely";
 import type { CommentsTable, EventsTable, HandoffsTable, PagesTable } from "../db/schema.js";
 import { type Ctx, json } from "../store/context.js";
 import { loadPageAccess } from "../store/pages.js";
+import { proposalNotice, proposalsNamed } from "./proposals.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** Older ones aren't listed. */
@@ -30,7 +38,9 @@ export type NotificationKind =
   | "handoff_result"
   | "published"
   | "shared"
-  | "access_request";
+  | "access_request"
+  | "merge_proposal"
+  | "merge_proposal_result";
 
 export interface Notification {
   id: string;
@@ -44,6 +54,8 @@ export interface Notification {
   handoff: string | null;
   version: { id: string; number: number } | null;
   scope: "read" | "edit" | null;
+  /** `merge_proposal`, `merge_proposal_result`: the proposal and its state now (D55). */
+  proposal: { id: string; state: MergeProposalState } | null;
 }
 
 /** Where a page of the list ended: newest first, then by id. */
@@ -59,10 +71,17 @@ const TYPES = [
   "handoff.updated",
   "page.published",
   "access.requested",
+  "merge_proposal.created",
+  "merge_proposal.updated",
 ];
 
 type EventRow = Selectable<EventsTable>;
-type Found = Omit<Notification, "page"> & { pageId: string; needsManage?: boolean };
+type Found = Omit<Notification, "page"> & {
+  pageId: string;
+  needsManage?: boolean;
+  /** Shown only while `proposalViewDenial` allows it (D55): the fork's page id. */
+  forkId?: string;
+};
 
 const line = (text: string | null | undefined): string | null => {
   const one = text?.replace(/\s+/g, " ").trim();
@@ -104,6 +123,15 @@ function eventRows(ctx: Ctx, userId: string, since: number, cursor: Notification
           "page_id",
           "in",
           eb.selectFrom("handoffs").select("page_id").where("requested_by", "=", userId),
+        ),
+        // The results of proposals I made (D55).
+        eb(
+          "page_id",
+          "in",
+          eb
+            .selectFrom("merge_proposals")
+            .select("target_page_id")
+            .where("proposed_by", "=", userId),
         ),
       ]),
     );
@@ -163,6 +191,7 @@ async function concerns(ctx: Ctx, userId: string, rows: EventRow[]): Promise<Fou
       ]),
     )
     .execute();
+  const proposals = await proposalsNamed(ctx, all("proposal"));
 
   // Since when a page's news concern me: always for my own, from then on for one I follow.
   const from = new Map([
@@ -201,11 +230,20 @@ async function concerns(ctx: Ctx, userId: string, rows: EventRow[]): Promise<Fou
         handoff: null,
         version: null,
         scope: null,
+        proposal: null,
         ...more,
       },
     ];
     const h = typeof d.handoff === "string" ? handoff.get(d.handoff) : undefined;
     switch (row.type) {
+      case "merge_proposal.created":
+      case "merge_proposal.updated": {
+        const p = typeof d.proposal === "string" ? proposals.get(d.proposal) : undefined;
+        const n = proposalNotice(row.type, d, p, userId, mine);
+        return n
+          ? found(n.kind, { proposal: n.proposal, excerpt: line(n.text), forkId: n.forkId })
+          : [];
+      }
       case "comment.created": {
         const c = comment.get(d.comment as string);
         if (!c || c.deleted_at !== null || partOfResult(row, c.thread_id)) return [];
@@ -272,6 +310,7 @@ async function shares(ctx: Ctx, userId: string, since: number): Promise<Found[]>
       handoff: null,
       version: null,
       scope: g.scope,
+      proposal: null,
     }))
     .sort(newestFirst);
 }
@@ -286,6 +325,15 @@ async function* notifications(
 ): AsyncGenerator<Notification> {
   const since = Math.max(newerThan, ctx.now() - NOTIFICATION_DAYS * DAY);
   const pages = new Map<string, Promise<{ page: PagesTable; manage: boolean } | null>>();
+  const accessOf = new Map<string, Promise<PageAccess | null>>();
+  const access = (id: string) => {
+    let p = accessOf.get(id);
+    if (!p) {
+      p = loadPageAccess(ctx, actor, id).then((l) => l?.access ?? null);
+      accessOf.set(id, p);
+    }
+    return p;
+  };
   const readable = (id: string) => {
     let p = pages.get(id);
     if (!p) {
@@ -298,10 +346,17 @@ async function* notifications(
     }
     return p;
   };
+  /** Proposal notifications follow who may see the proposal now (D55). */
+  const seesProposal = async (targetId: string, forkId: string) => {
+    const target = await access(targetId);
+    return target !== null && proposalViewDenial(actor, target, await access(forkId)) === null;
+  };
   async function* visible(list: Found[]): AsyncGenerator<Notification> {
-    for (const { pageId, needsManage, ...n } of list) {
+    for (const { pageId, needsManage, forkId, ...n } of list) {
       const seen = await readable(pageId);
-      if (seen && (!needsManage || seen.manage)) yield { ...n, page: seen.page };
+      if (!seen || (needsManage && !seen.manage)) continue;
+      if (forkId !== undefined && !(await seesProposal(pageId, forkId))) continue;
+      yield { ...n, page: seen.page };
     }
   }
 

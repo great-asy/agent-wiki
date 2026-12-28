@@ -211,4 +211,54 @@ describe.skipIf(!existsSync(BIN))("built awiki binary", () => {
       "Usage: awiki fork <page>[@version]",
     );
   }, 60_000);
+
+  it("proposes a fork for merge, and the owner reviews and accepts it (#233)", async () => {
+    const a = await home("alice");
+    const b = await home("bob");
+    await writeFile(join(a.dir, "doc.md"), "# Doc\n\none\n\ntwo\n\nthree\n");
+    const id = (await a.j("publish", "doc.md")).page.id as string;
+    await a.j("grant", id, "@bob", "--scope", "read");
+    const f = await b.j("fork", id);
+    await b.j("pull", f.page.id, "--out", "mine.md");
+    await writeFile(join(b.dir, "mine.md"), "# Doc\n\none\n\ntwo\n\nthree, bob's\n");
+    await b.j("publish", "mine.md");
+    await writeFile(join(a.dir, "doc.md"), "# Doc\n\none, alice's\n\ntwo\n\nthree\n");
+    await a.j("publish", "doc.md");
+
+    const made = await b.j("proposal", "create", f.page.id, "--note", "please merge");
+    const mp = made.proposal.id as string;
+    expect(made.proposal).toMatchObject({ state: "open", head: { number: 2 } });
+    // Bob sees his proposal but can't decide it: he only reads the target.
+    const self = await b.awiki("proposal", "accept", mp, "--head", "2", "--base", "2", "--json");
+    expect(self.code).toBe(4);
+    expect(JSON.parse(self.stderr).error.details.need).toBe("edit");
+
+    const cmp = await a.j("proposal", "show", mp, "--compare");
+    expect(cmp.comparison).toMatchObject({
+      status: "clean",
+      base: { number: 1 },
+      live: { number: 2 },
+    });
+    const ok = await a.j(
+      "proposal",
+      "accept",
+      mp,
+      "--head",
+      cmp.comparison.head.id,
+      "--base",
+      cmp.comparison.live.id,
+    );
+    expect(ok.version).toMatchObject({ number: 3, provenance: { merge_proposal: { text: mp } } });
+    expect((await a.awiki("content", id, "--raw")).stdout).toBe(
+      "# Doc\n\none, alice's\n\ntwo\n\nthree, bob's\n",
+    );
+    expect((await b.j("proposal", "show", mp)).proposal).toMatchObject({
+      state: "accepted",
+      result: { number: 3 },
+    });
+    // Withdrawing a closed proposal Bob still manages: a 409 with the state.
+    const late = await b.awiki("proposal", "withdraw", mp, "--json");
+    expect(late.code).toBe(6);
+    expect(JSON.parse(late.stderr).error.details.reason).toBe("proposal_state");
+  }, 60_000);
 });
