@@ -81,7 +81,7 @@ export const PROPOSAL_TOOLS: ToolDef[] = [
     command: "proposal",
     prefix: ["accept"],
     about:
-      "Publishes the merge as a new version of the target, as the user. Pass the head and live version from show_proposal's comparison; `file` (an absolute path) publishes a resolved body instead of the server's merge. Ask the user before accepting.",
+      "Publishes the merge as a new version of the target, as the user. Pass the head and live version from show_proposal's comparison; `file` publishes a resolved body instead of the server's merge; a relative path is taken from this MCP server's working directory, so pass an absolute one. A `file` that still has conflict markers (<<<<<<< / ======= / >>>>>>> lines) is refused with field: file, reason: conflict_markers. Ask the user before accepting.",
     positionals: [ID],
     required: ["head", "base"],
     omit: omitAllBut("head", "base", "file", "title", "note"),

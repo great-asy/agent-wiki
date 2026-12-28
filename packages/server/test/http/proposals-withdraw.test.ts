@@ -82,6 +82,9 @@ for (const engine of ENGINES) {
       expect(select).toMatch(/^select .* from "?(\w+"?\.)?"?merge_proposals"? where "?id"? = /i);
       expect(access).toMatch(/"?pages"?\."?id"? in \([$?]\d*, [$?]\d*\)/i);
       expect(update).toMatch(/^update "?(\w+"?\.)?"?merge_proposals"?/i);
+      // Its WHERE ends with the bound constant (`<withdraws> = 1`), so the
+      // statement is the same whether or not it withdraws.
+      expect(update).toMatch(/ where "id" = [$?]\d* and "state" = [$?]\d* and [$?]\d* = 1$/);
       // No row lock before the update: only a call that withdraws can wait on one.
       for (const s of [select, access]) expect(s).not.toMatch(/for update/i);
 

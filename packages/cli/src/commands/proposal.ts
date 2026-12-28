@@ -17,6 +17,7 @@ import { notSignedIn } from "../credentials.js";
 import { pageOut, versionOut } from "../marked.js";
 import { collectProvenance } from "../provenance.js";
 import { bodyText, resolvePage, versionQuery } from "../target.js";
+import { mergedFile, refuseConflictMarkers } from "./proposal-file.js";
 import {
   type Comparison,
   compareOut,
@@ -186,7 +187,13 @@ async function show(ctx: Ctx, args: ParsedArgs, id: string): Promise<Output> {
     await client.request<Comparison>("GET", `/merge-proposals/${id}/compare`, { query: { mode } })
   ).body;
   const src = `merge proposal ${id}`;
-  const merged = `merged.${p.head.kind === "md" ? "md" : "html"}`;
+  // Named as the server's `merge_conflict` next names it: after the target's live kind.
+  const merged =
+    c.status === "conflict"
+      ? mergedFile(
+          (await client.request<{ page: Page }>("GET", `/pages/${p.target.id}`)).body.page.kind,
+        )
+      : "";
   const next =
     c.status === "conflict"
       ? [
@@ -300,12 +307,14 @@ async function accept(ctx: Ctx, args: ParsedArgs, id: string): Promise<Output> {
   // `--file`: your resolution, published as it is instead of the server's merge.
   const file = stringFlag(args, "file");
   if (file !== undefined) {
-    body.content = await readFile(resolve(ctx.io.cwd, file), "utf8").catch(() => {
+    const content = await readFile(resolve(ctx.io.cwd, file), "utf8").catch(() => {
       throw new AwikiError("invalid_argument", `Can't read ${file}.`, {
         hint: "--file takes the resolved body, e.g. from `awiki proposal pull <mp_> --merged --out <file>`.",
         details: { field: "file", reason: "unreadable" },
       });
     });
+    refuseConflictMarkers(file, content);
+    body.content = content;
   }
   const title = stringFlag(args, "title");
   if (title !== undefined) body.title = title;

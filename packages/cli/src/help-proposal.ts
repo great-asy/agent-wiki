@@ -39,8 +39,10 @@ the head you reviewed and --base the target's live version you compared
 with (ids, or their numbers); if either moved since, nothing is written.
 A conflict is refused: pull the merge (pull --merged --out <file>), resolve
 it, and accept with --file <file>, which publishes that file as it is
-instead of the server's merge. The new version also shows the head's images
-its body names.
+instead of the server's merge. A --file that still has conflict marker
+lines (<<<<<<<, ======= or >>>>>>>) is refused (exit 2, reason
+conflict_markers) before the accept is sent. The new version also shows the
+head's images its body names.
 
 reject: close it without changing anything. withdraw: take it back (fork
 managers). Closed proposals can't be reopened; propose again instead.

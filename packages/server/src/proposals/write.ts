@@ -252,10 +252,15 @@ export async function rejectProposal(
  *    and fork, or for an id that names nothing two ids that name no page, so
  *    the statement and its parameters have the same shape;
  * 3. one conditional `UPDATE … WHERE id AND state = 'open' AND <withdraws>`.
- *    `<withdraws>` is a constant, so when it is false the database scans and
+ *    `<withdraws>` is a constant, so when it is false Postgres scans and
  *    locks nothing. When it is true (the caller manages the fork and it was
  *    open) the `UPDATE` takes the row lock, and only then can the call wait
  *    for a concurrent accept or reject; nobody else ever waits on that lock.
+ *    "Scans and locks nothing" holds for Postgres only. SQLite has no row
+ *    locks: every transaction here runs one at a time on the one connection
+ *    (`transaction()` in `store/tx.ts`), and a write locks the whole database
+ *    file, so every path already waits the same way and the constant changes
+ *    nothing about locking there.
  *
  * What still differs, and is not removed here: steps 1 and 2 find rows or
  * don't (index hits, not extra statements), and a call that withdraws also
