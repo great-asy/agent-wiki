@@ -101,6 +101,19 @@ for (const engine of ENGINES) {
       expect(ok(await fx.show(p.alice, p.mp))).toMatchObject({ state: "open", result: null });
       expect(await maxSeq()).toBe(afterGrants);
       expect(afterGrants).toBeGreaterThanOrEqual(seq);
+
+      // Control: the very request Dave sent, by Alice, who can still edit, is accepted.
+      // So the 404s came from checking access again, not from the head, base or body.
+      const asAlice = ok(
+        await accept(p.alice, p.mp, {
+          head: d.cmp.head.id,
+          base_version: d.cmp.live.id,
+          content: d.body,
+        }),
+        201,
+      );
+      expect(asAlice).toMatchObject({ unchanged: false, proposal: { state: "accepted" } });
+      expect(await body(p.alice, p.target)).toBe(d.body);
     });
 
     it("leaves the fork as it was: its versions and body", async () => {

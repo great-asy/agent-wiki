@@ -82,7 +82,7 @@ export const PROPOSAL_TOOLS: ToolDef[] = [
     command: "proposal",
     prefix: ["accept"],
     about:
-      "Publishes the merge as a new version of the target, as the user. Pass the head and live version from show_proposal's comparison; `file` publishes a resolved body instead of the server's merge; a relative path is taken from this MCP server's working directory, so pass an absolute one. A `file` that still has conflict markers (<<<<<<< / ======= / >>>>>>> lines) is refused with field: file, reason: conflict_markers, as the browser refuses it. stale_head or stale_base: compare and pull again. Ask the user before accepting; not accepting cancels, with nothing changed.",
+      "Publishes the merge as a new version of the target, as the user. Pass the head and live version from show_proposal's comparison; `file` publishes a resolved body instead of the server's merge; a relative path is taken from this MCP server's working directory, so pass an absolute one. A `file` that still has this merge's marker lines (<<<<<<< target vN / ||||||| base vN / ======= / >>>>>>> proposal <this mp_> vN as pull_proposal writes them, any version numbers, so a file pulled before live moved on is caught too) is refused with field: file, reason: conflict_markers, as the browser refuses it; marker-like lines that are part of the page are kept. stale_head or stale_base: compare and pull again. Ask the user before accepting; not accepting cancels, with nothing changed.",
     positionals: [ID],
     required: ["head", "base"],
     omit: omitAllBut("head", "base", "file", "title", "note"),

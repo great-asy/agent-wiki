@@ -1,10 +1,10 @@
 import {
   type ConflictPick,
-  conflictMarkerLines,
   type MergePart,
   markerLinesText,
   pickText,
   proposalMarkerLabels,
+  proposalMarkerLines,
   resolveMerge,
   splitMerge,
 } from "@awiki/core/merge-regions";
@@ -25,7 +25,9 @@ import {
  * The result is accepted with `content` (and `title` when both sides changed
  * it), exactly what `awiki proposal pull --merged` then `accept --file
  * [--title]` does (hard rule 1), refused like `--file` while it still has
- * conflict marker lines (`conflictMarkerLines`, core). The server publishes it
+ * this proposal's marker lines, whatever their version numbers
+ * (`proposalMarkerLines`, core; lines that only look like markers and were
+ * in the page are text). The server publishes it
  * as it is, onto the live version and head that were compared, or answers
  * `stale_base` / `stale_head`. "Discard" drops every choice without sending
  * anything. Every side is text written by others: rendered as text only.
@@ -136,7 +138,8 @@ function Region(props: {
  * The whole merged text as it stands: the clean runs as they will be
  * published, each conflict as its pick or, while unresolved, both sides.
  */
-function Preview(props: { parts: MergePart[]; picks: (ConflictPick | null)[] }) {
+function Preview(props: { c: Comparison; parts: MergePart[]; picks: (ConflictPick | null)[] }) {
+  const { c } = props;
   let i = -1;
   return (
     <section class="awiki-merge-preview" aria-label="Merged text">
@@ -166,7 +169,13 @@ function Preview(props: { parts: MergePart[]; picks: (ConflictPick | null)[] }) 
               <Lines text={pickText(part, pick)} />
             ) : (
               <>
+                <p class="small" data-side="ours">
+                  This page (v{c.live.number})
+                </p>
                 <Lines text={part.ours} />
+                <p class="small" data-side="theirs">
+                  Proposal (v{c.head.number})
+                </p>
                 <Lines text={part.theirs} />
               </>
             )}
@@ -193,6 +202,12 @@ export function Resolve(props: {
   cancel: () => void;
 }) {
   const { c, titles } = props;
+  // The labels the server's merge writes, as `accept --file` builds them too.
+  const labels = proposalMarkerLabels(c.proposal, {
+    live: c.live.number,
+    base: c.base.number,
+    head: c.head.number,
+  });
   type Load =
     { step: "loading" } | { step: "ready"; parts: MergePart[] } | { step: "offline"; text: string };
   const [load, setLoad] = useState<Load>({ step: "loading" });
@@ -210,11 +225,6 @@ export function Resolve(props: {
       base: r.base.lines,
       theirs: r.head.lines,
     }));
-    const labels = proposalMarkerLabels(c.proposal, {
-      live: c.live.number,
-      base: c.base.number,
-      head: c.head.number,
-    });
     (async () => {
       const m = await mergedContent(c.proposal);
       // Resolve only the merge this comparison describes.
@@ -263,8 +273,9 @@ export function Resolve(props: {
   const body = resolveMerge(parts, picks);
   const left = picks.filter((p) => p === null).length;
   const needTitle = c.title.conflict && title.trim() === "";
-  // The same refusal as `accept --file` (proposal-file.ts): no marker lines left.
-  const markers = body === null ? [] : conflictMarkerLines(body);
+  // The same refusal as `accept --file` (proposal-file.ts): no marker line of this
+  // proposal's merge left, whatever version numbers its labels carry.
+  const markers = body === null ? [] : proposalMarkerLines(body, c.proposal);
   const ready = body !== null && !needTitle && markers.length === 0 && !sending;
 
   const publish = async () => {
@@ -337,7 +348,7 @@ export function Resolve(props: {
           </label>
         </section>
       )}
-      <Preview parts={parts} picks={picks} />
+      <Preview c={c} parts={parts} picks={picks} />
       {markers.length > 0 && (
         <p class="awiki-share-error">
           The merged text still has conflict marker lines ({markerLinesText(markers)}): remove them

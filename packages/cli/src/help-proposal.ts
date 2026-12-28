@@ -39,10 +39,15 @@ the head you reviewed and --base the target's live version you compared
 with (ids, or their numbers); if either moved since, nothing is written.
 A conflict is refused: pull the merge (pull --merged --out <file>), resolve
 it, and accept with --file <file>, which publishes that file as it is
-instead of the server's merge. A --file that still has conflict marker
-lines (<<<<<<<, ======= or >>>>>>>) is refused (exit 2, reason
-conflict_markers) before the accept is sent; the reader's "Publish merge"
-refuses the same lines. The new version also shows the head's images its
+instead of the server's merge. A --file that still has this merge's
+marker lines (<<<<<<< target v<n>, ||||||| base v<n>, >>>>>>> proposal
+<this mp_> v<n>, any version numbers, so a file pulled before live moved
+on is caught too, or ======= after such a <<<<<<<) is refused (exit 2,
+reason conflict_markers) before the accept is sent; the reader's
+"Publish merge" refuses the same lines. Marker-like lines the page has of
+its own (<<<<<<< x, a setext =======, another proposal's >>>>>>> line)
+are text and publish as they are.
+The new version also shows the head's images its
 body names.
 
 Resolving a conflict, step by step:

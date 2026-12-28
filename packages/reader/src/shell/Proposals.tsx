@@ -152,7 +152,8 @@ const isStale = (err: unknown) =>
   err instanceof ApiError &&
   (err.reason === "stale_base" || err.reason === "stale_head" || err.reason === "proposal_state");
 
-function Review({
+/** One proposal under review; exported for tests. */
+export function Review({
   input,
   proposal: listed,
   back,
@@ -177,15 +178,25 @@ function Review({
   const pageId = input.page.id;
   // `round` asks for a fresh comparison, and the proposal again with it.
   useEffect(() => {
+    // A round that a newer one replaced (Compare again while loading) sets nothing.
+    let over = false;
     setState({ step: "loading" });
     setResolving(false);
     (async () => {
       const [c, p] = await Promise.all([compare(listed.id), getProposal(listed.id)]);
-      const k = await mergeKinds(pageId, c, p);
+      // The kinds only decide what to offer: without them the review goes on (the
+      // server still refuses a kind both sides changed).
+      const k = await mergeKinds(pageId, c, p).catch(() => null);
+      if (over) return;
       setProposal(p);
       setKinds(k);
       setState({ step: "ready", c });
-    })().catch((err) => setState({ step: "failed", text: say(err), c: null, stale: false }));
+    })().catch((err) => {
+      if (!over) setState({ step: "failed", text: say(err), c: null, stale: false });
+    });
+    return () => {
+      over = true;
+    };
   }, [listed.id, pageId, round]);
   const again = () => setRound((r) => r + 1);
 

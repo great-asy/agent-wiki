@@ -313,7 +313,9 @@ async function accept(ctx: Ctx, args: ParsedArgs, id: string): Promise<Output> {
         details: { field: "file", reason: "unreadable" },
       });
     });
-    refuseConflictMarkers(file, content);
+    // This proposal's markers with any version numbers: a file pulled before
+    // live moved on still says `target v{old}`.
+    refuseConflictMarkers(file, content, id);
     body.content = content;
   }
   const title = stringFlag(args, "title");

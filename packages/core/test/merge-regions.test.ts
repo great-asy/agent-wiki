@@ -7,6 +7,7 @@ import {
   type MarkerLabels,
   merge3,
   proposalMarkerLabels,
+  proposalMarkerLines,
   resolveMerge,
   type SplitOptions,
   splitLines,
@@ -58,6 +59,7 @@ describe("splitMerge", () => {
       base: "one\n",
       theirs: "ONE (fork)\n",
       end: false,
+      eol: "\n",
     });
     expect(parts?.[3]).toEqual({
       kind: "conflict",
@@ -65,6 +67,7 @@ describe("splitMerge", () => {
       base: "five\n",
       theirs: "FIVE (fork)\nsix\n",
       end: true,
+      eol: "\n",
     });
   });
 
@@ -141,7 +144,7 @@ describe("splitMerge", () => {
   it.each([
     ["neither side", "a\nb", "a\nB (target)", "a\nB (fork)", ""],
     ["only the proposal", "a\nb\n", "a\nB (target)", "a\nB (fork)\n", "\n"],
-    ["only the target, with CRLF", "a\r\nb\r\n", "a\r\nB (target)\r\n", "a\r\nB (fork)", "\n"],
+    ["only the target, with CRLF", "a\r\nb\r\n", "a\r\nB (target)\r\n", "a\r\nB (fork)", "\r\n"],
   ])(
     "puts a region at the end back as it was when %s ends with a line break",
     (_name, base, ours, theirs, written) => {
@@ -161,6 +164,23 @@ describe("splitMerge", () => {
       );
     },
   );
+
+  it("joins sides and ends written text with the body's own line break (CRLF)", () => {
+    // The proposal's last line has no line break: putting it first needs one, and in
+    // a CRLF body that is `\r\n`, as every other line has.
+    const base = "a\r\nb\r\n";
+    const ours = "a\r\nB (target)\r\n";
+    const theirs = "a\r\nB (fork)";
+    const { m, expected } = regionsOf(base, ours, theirs);
+    const parts = split(m.text, expected, endsOf(base, ours, theirs)) ?? [];
+    expect(parts.at(-1)).toMatchObject({ kind: "conflict", eol: "\r\n" });
+    expect(resolveMerge(parts, ["theirs_then_ours"])).toBe("a\r\nB (fork)\r\nB (target)\r\n");
+    expect(resolveMerge(parts, ["ours_then_theirs"])).toBe("a\r\nB (target)\r\nB (fork)");
+    // A region before the end: written text gets `\r\n` too.
+    const two = regionsOf("x\r\ny\r\nz\r\n", "x\r\nY1\r\nz\r\n", "x\r\nY2\r\nz\r\n");
+    const mid = split(two.m.text, two.expected) ?? [];
+    expect(resolveMerge(mid, [{ text: "y, merged" }])).toBe("x\r\ny, merged\r\nz\r\n");
+  });
 
   it("without `ends`, a side at the end gets the line break the merge gave it", () => {
     const { m, expected } = regionsOf("a\nb", "a\nB (target)", "a\nB (fork)");
@@ -233,5 +253,70 @@ describe("conflictMarkerLines", () => {
     expect(conflictMarkerLines("a\r\n>>>>>>> proposal\r\n")).toEqual([2]);
     expect(conflictMarkerLines("<<<<<<<\n")).toEqual([1]);
     expect(conflictMarkerLines("<<<<<<<< eight\n>>>>>>>x\n")).toEqual([]);
+  });
+
+  it("counts a ||||||| line after a <<<<<<< line, so a base section left behind is refused", () => {
+    // diff3 markers: a ||||||| line is as much a marker as the other three.
+    const merged = "<<<<<<< target v4\nours\n||||||| base v2\nbase\n=======\ntheirs\n";
+    expect(conflictMarkerLines(merged)).toEqual([1, 3, 5]);
+    expect(conflictMarkerLines("<<<<<<< x\n|||||||\n")).toEqual([1, 2]);
+    // Before any <<<<<<<, or not seven bars then a space or the end, it is text.
+    expect(conflictMarkerLines("|||||||\n||||||| base v2\n")).toEqual([]);
+    expect(conflictMarkerLines("<<<<<<< x\n||||||||\n|||||||x\n")).toEqual([1]);
+  });
+});
+
+describe("proposalMarkerLines", () => {
+  const { m } = regionsOf(BASE, OURS, THEIRS);
+
+  it("finds every marker line of this merge, the base section's included", () => {
+    expect(proposalMarkerLines(m.text, "mp_x")).toEqual([2, 4, 6, 8, 12, 14, 16, 19]);
+    // Only the base marker left, the other three deleted: still refused.
+    expect(proposalMarkerLines("a\n||||||| base v2\nbase\nb\n", "mp_x")).toEqual([2]);
+    expect(proposalMarkerLines("a\r\n>>>>>>> proposal mp_x v3\r\n", "mp_x")).toEqual([2]);
+  });
+
+  it("counts this proposal's labels with any version number, as in a file pulled before live moved on", () => {
+    const stale = [
+      "<<<<<<< target v3",
+      "ours",
+      "||||||| base v1",
+      "base",
+      "=======",
+      "theirs",
+      ">>>>>>> proposal mp_x v2",
+      ">>>>>>> proposal mp_x v12",
+    ].join("\n");
+    expect(proposalMarkerLines(stale, "mp_x")).toEqual([1, 3, 5, 7, 8]);
+  });
+
+  it("leaves marker-like lines that aren't this merge's to the page", () => {
+    // A page about merging: other labels, none, another proposal, not the labels' shape.
+    const page = [
+      "<<<<<<< x",
+      "=======",
+      ">>>>>>> y",
+      "<<<<<<<",
+      "|||||||",
+      ">>>>>>> proposal mp_y v3",
+      ">>>>>>> proposal mp_xy v3",
+      ">>>>>>> proposal mp_x",
+      ">>>>>>> proposal mp_x v",
+      ">>>>>>> proposal mp_x v3 ",
+      "<<<<<<< target v4 ",
+      "<<<<<<< target 4",
+      "||||||| base vx",
+      "Title",
+      "=======",
+    ].join("\n");
+    expect(proposalMarkerLines(page, "mp_x")).toEqual([]);
+    expect(conflictMarkerLines(page).length).toBeGreaterThan(0);
+    // The id is matched as text, not as a pattern.
+    expect(proposalMarkerLines(">>>>>>> proposal mp_aXb v1", "mp_a.b")).toEqual([]);
+  });
+
+  it("counts ======= only after this merge's <<<<<<<", () => {
+    const text = "Title\n=======\n<<<<<<< target v4\nx\n=======\n";
+    expect(proposalMarkerLines(text, "mp_x")).toEqual([3, 5]);
   });
 });

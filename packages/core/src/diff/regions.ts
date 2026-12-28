@@ -1,6 +1,13 @@
 import { splitLines } from "./lines.js";
+import type { MarkerLabels } from "./markers.js";
 
-export { conflictMarkerLines, markerLinesText } from "./markers.js";
+export {
+  conflictMarkerLines,
+  type MarkerLabels,
+  markerLinesText,
+  proposalMarkerLabels,
+  proposalMarkerLines,
+} from "./markers.js";
 
 /**
  * Resolving a three-way merge one conflict at a time (§7.10, D55): the reader's
@@ -26,35 +33,23 @@ export interface ConflictLines {
   theirs: readonly string[];
 }
 
-/** The names after the markers: `<<<<<<< {ours}`, `||||||| {base}`, `>>>>>>> {theirs}`. */
-export interface MarkerLabels {
-  ours: string;
-  base: string;
-  theirs: string;
-}
-
-/**
- * The labels the server writes in a proposal's merge (`content?which=merged`,
- * `awiki proposal pull --merged`): version numbers and the proposal id, never
- * the fork.
- */
-export const proposalMarkerLabels = (
-  proposal: string,
-  n: { live: number; base: number; head: number },
-): MarkerLabels => ({
-  ours: `target v${n.live}`,
-  base: `base v${n.base}`,
-  theirs: `proposal ${proposal} v${n.head}`,
-});
-
 export type MergePart =
   | { kind: "clean"; text: string }
   /**
    * Each side's text as it was: whole lines, each ending in a newline, except
    * that a region at the very end (`end`) keeps a side's missing final newline
-   * when `SplitOptions.ends` says the side had none.
+   * when `SplitOptions.ends` says the side had none. `eol` is the line break
+   * the body uses (`\r\n` if any of its lines ends so; the merge's own marker
+   * lines end in `\n`), for ending a side or written text that has none.
    */
-  | { kind: "conflict"; ours: string; base: string; theirs: string; end: boolean };
+  | {
+      kind: "conflict";
+      ours: string;
+      base: string;
+      theirs: string;
+      end: boolean;
+      eol: "\n" | "\r\n";
+    };
 
 /** How one region is resolved: one side, both in either order, or text written for it. */
 export type ConflictPick =
@@ -72,8 +67,8 @@ export interface SplitOptions {
 }
 
 const strip = (line: string) => line.replace(/\r?\n$/, "");
-/** Ends `s` with a line break unless it is empty or has one. */
-const block = (s: string) => (s === "" || s.endsWith("\n") ? s : `${s}\n`);
+/** Ends `s` with a line break (`eol`) unless it is empty or has one. */
+const block = (s: string, eol: string) => (s === "" || s.endsWith("\n") ? s : `${s}${eol}`);
 
 /**
  * The clean runs and conflict regions of `merged`, or null when its regions
@@ -88,6 +83,8 @@ export function splitMerge(
 ): MergePart[] | null {
   const lines = splitLines(merged);
   const { labels } = options;
+  // The merge writes its own marker lines with `\n`: any `\r\n` is the body's.
+  const eol = merged.includes("\r\n") ? "\r\n" : "\n";
   const parts: MergePart[] = [];
   let clean = "";
   let n = 0; // next expected region
@@ -141,7 +138,7 @@ export function splitMerge(
     }
     if (clean) parts.push({ kind: "clean", text: clean });
     clean = "";
-    parts.push({ kind: "conflict", ours: r.ours, base: r.base, theirs: r.theirs, end: false });
+    parts.push({ kind: "conflict", ours: r.ours, base: r.base, theirs: r.theirs, end: false, eol });
     n++;
     p = r.next;
   }
@@ -173,7 +170,7 @@ export function pickText(
       (part.ours !== "" || part.theirs !== "") &&
       !part.ours.endsWith("\n") &&
       !part.theirs.endsWith("\n");
-    return unbroken ? pick.text : block(pick.text);
+    return unbroken ? pick.text : block(pick.text, part.eol);
   }
   switch (pick) {
     case "ours":
@@ -181,9 +178,9 @@ export function pickText(
     case "theirs":
       return part.theirs;
     case "ours_then_theirs":
-      return block(part.ours) + part.theirs;
+      return block(part.ours, part.eol) + part.theirs;
     case "theirs_then_ours":
-      return block(part.theirs) + part.ours;
+      return block(part.theirs, part.eol) + part.ours;
   }
 }
 
