@@ -5,6 +5,7 @@ import { ApiError, type Pdf, requestPdf } from "./api.js";
 import { Files, sizeLabel } from "./Files.js";
 import { ForkedFrom, ForkPanel } from "./Fork.js";
 import { Icon } from "./Icon.js";
+import { ProposePanel, ReviewPanel } from "./Proposals.js";
 import { Reads } from "./Reads.js";
 import "./more.css";
 
@@ -16,7 +17,16 @@ export { sizeLabel, usedIn } from "./Files.js";
  * with the CLI.
  */
 
-type View = "menu" | "pdf" | "files" | "fork";
+type View = "menu" | "pdf" | "files" | "fork" | "propose" | "review";
+
+const LABELS: Record<View, string> = {
+  menu: "More",
+  pdf: "Save as PDF",
+  files: "Files on this page",
+  fork: "Fork this version",
+  propose: "Propose merge",
+  review: "Merge proposals",
+};
 
 export type PdfState =
   | { step: "options" }
@@ -42,6 +52,9 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
   const { page, version } = input;
   // Signed-in readers of a page on the server; web apps can't be forked (D55).
   const forkable = input.viewer.me !== null && !input.local && version.kind !== "app";
+  // A fork's managers propose it while they can trace it back (D55); editors review proposals.
+  const proposable = forkable && input.viewer.can_manage && !!page.forked_from;
+  const reviewable = input.viewer.me !== null && !input.local && input.viewer.can_edit;
 
   // Another version on screen needs another file.
   useEffect(() => setPdf({ step: "options" }), [version.id]);
@@ -103,20 +116,7 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
         </svg>
       </button>
       {open && (
-        <div
-          ref={box}
-          class={`awiki-more-menu ${view}`}
-          role="dialog"
-          aria-label={
-            view === "files"
-              ? "Files on this page"
-              : view === "pdf"
-                ? "Save as PDF"
-                : view === "fork"
-                  ? "Fork this version"
-                  : "More"
-          }
-        >
+        <div ref={box} class={`awiki-more-menu ${view}`} role="dialog" aria-label={LABELS[view]}>
           {view === "menu" && (
             <>
               <button type="button" class="item" onClick={() => setView("pdf")}>
@@ -137,6 +137,18 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
                   Fork this version
                 </button>
               )}
+              {proposable && (
+                <button type="button" class="item" onClick={() => setView("propose")}>
+                  <Icon name="file" />
+                  Propose merge
+                </button>
+              )}
+              {reviewable && (
+                <button type="button" class="item" onClick={() => setView("review")}>
+                  <Icon name="file" />
+                  Merge proposals
+                </button>
+              )}
               <p class="info">
                 {version.author.display_name}
                 <br />v{version.number},{" "}
@@ -153,6 +165,8 @@ export function More({ input, send }: { input: ShellInput; send: (m: ShellMessag
           {view === "pdf" && <SavePdf input={input} state={pdf} set={setPdf} send={send} />}
           {view === "files" && <Files input={input} close={close} />}
           {view === "fork" && <ForkPanel input={input} />}
+          {view === "propose" && <ProposePanel input={input} />}
+          {view === "review" && <ReviewPanel input={input} />}
         </div>
       )}
     </div>

@@ -11,6 +11,7 @@
  * | App file uploads | 7 days after they were sent (the row; the blob stays) |
  * | KB checkpoints | past their seven-day expiry (D50) |
  * | Read records and daily read counts | day before today − 31: the 30-day window plus the fold's lag (D54, cleanup-reads.ts) |
+ * | Rejected and withdrawn merge proposals | 30 days after `closed_at` (D55, cleanup-proposals.ts) |
  * | Soft-deleted pages | 30 days after `deleted_at` (rows only; blobs stay, see purge-pages.ts) |
  *
  * Versions, renditions and blobs of live pages are kept forever.
@@ -28,14 +29,14 @@
  *
  * Log lines carry counts only, never page ids or titles (hard rule 9).
  */
-import type { ExpressionBuilder } from "kysely";
 import type { Db } from "../db/connect.js";
-import type { Database } from "../db/schema.js";
 import { PURGE_AFTER_MS } from "../http/pages.js";
 import type { Ctx } from "../store/context.js";
-import { READ_FOLD_MARK_KEY, readsThrough } from "../store/read-stats.js";
+import { readsThrough } from "../store/read-stats.js";
 import { type Clock, readCtx, transaction } from "../store/tx.js";
+import { deleteClosedProposals } from "./cleanup-proposals.js";
 import { deleteOldPageReaders, deleteOldPageReads, readStatsCutoff } from "./cleanup-reads.js";
+import { handoffFinishedBy, jobFinishedBy } from "./cleanup-where.js";
 import { purgePageBatch } from "./purge-pages.js";
 import type { JobHandler } from "./worker.js";
 
@@ -72,6 +73,7 @@ export type CleanupKind =
   | "blob_uploads"
   | "page_readers"
   | "page_reads"
+  | "merge_proposals"
   | "pages";
 
 export interface CleanupOptions {
@@ -105,6 +107,8 @@ export interface CleanupResult {
   /** Per-person read records and daily read counts past their days (D54). */
   page_readers: number;
   page_reads: number;
+  /** Rejected and withdrawn merge proposals 30 days after they closed (D55). */
+  merge_proposals: number;
   pages: number;
   /** Versions and comments deleted with the purged pages. */
   versions: number;
@@ -119,41 +123,6 @@ function stopIfAborted(signal: AbortSignal | undefined): void {
 }
 
 const deleted = (r: { numDeletedRows: bigint }) => Number(r.numDeletedRows);
-
-type HandoffEb = ExpressionBuilder<Database, "handoffs">;
-
-/**
- * A handoff finished at or before `cutoff`: done or failed (their last
- * update), expired (when it expired; `updated_at` moves when it is marked
- * expired), or still open on paper but past its expiry and lease (core
- * `effectiveState`).
- */
-function handoffFinishedBy(cutoff: number) {
-  return (eb: HandoffEb) =>
-    eb.or([
-      eb.and([eb("state", "in", ["done", "failed"]), eb("updated_at", "<=", cutoff)]),
-      eb.and([eb("state", "=", "expired"), eb("expires_at", "<=", cutoff)]),
-      eb.and([
-        eb("state", "in", ["pending", "claimed", "working"]),
-        eb("expires_at", "<=", cutoff),
-        eb.or([eb("lease_until", "is", null), eb("lease_until", "<=", cutoff)]),
-      ]),
-    ]);
-}
-
-type JobEb = ExpressionBuilder<Database, "jobs">;
-
-/** Finished jobs past their days. Never the read fold's `through` marker, which is state, not a job. */
-function jobFinishedBy(doneCutoff: number, failedCutoff: number) {
-  return (eb: JobEb) =>
-    eb.and([
-      eb("key", "!=", READ_FOLD_MARK_KEY),
-      eb.or([
-        eb.and([eb("state", "=", "done"), eb("updated_at", "<=", doneCutoff)]),
-        eb.and([eb("state", "=", "failed"), eb("updated_at", "<=", failedCutoff)]),
-      ]),
-    ]);
-}
 
 /** One pass over every kind. Throws if aborted; batches committed before stay deleted. */
 export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
@@ -173,6 +142,7 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
     blob_uploads: 0,
     page_readers: 0,
     page_reads: 0,
+    merge_proposals: 0,
     pages: 0,
     versions: 0,
     comments: 0,
@@ -343,6 +313,7 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
   const readCutoff = readStatsCutoff(now, await readsThrough(readCtx(db, clock)));
   await rows("page_readers", (tx) => deleteOldPageReaders(tx, readCutoff, limit));
   await rows("page_reads", (tx) => deleteOldPageReads(tx, readCutoff, limit));
+  await rows("merge_proposals", (tx) => deleteClosedProposals(tx, now, limit));
 
   // Pages last. A page that fails alone is skipped for the rest of the run.
   const skip = new Set<string>();
@@ -384,7 +355,7 @@ export async function runCleanup(o: CleanupOptions): Promise<CleanupResult> {
       `cleanup: deleted ${result.pages} pages (${result.versions} versions, ${result.comments} comments), ` +
         `${result.kb_checkpoints} KB checkpoints, ${result.idempotency_keys} idempotency keys, ${result.handoffs} handoffs, ` +
         `${result.events} events, ${result.sessions} sessions, ${result.jobs} jobs, ${result.blob_uploads} uploads, ` +
-        `${result.page_readers} read records, ${result.page_reads} daily read counts`,
+        `${result.page_readers} read records, ${result.page_reads} daily read counts, ${result.merge_proposals} closed proposals`,
     );
   }
   return result;

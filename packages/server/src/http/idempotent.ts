@@ -20,7 +20,8 @@ import type { AppDeps, AppEnv } from "./env.js";
 const KEY = /^[\x21-\x7e]{1,128}$/;
 
 export interface WriteResult {
-  status: ContentfulStatusCode;
+  /** `204` is sent without a body. */
+  status: ContentfulStatusCode | 204;
   body: unknown;
 }
 
@@ -34,6 +35,12 @@ function credential(c: Context<AppEnv>): string {
       : "none";
 }
 
+/** A `204` has no body; everything else is JSON. */
+function send(c: Context<AppEnv>, status: number, body: unknown): Response {
+  if (status === 204) return c.body(null, 204);
+  return c.json(body as object, status as ContentfulStatusCode);
+}
+
 export async function idempotentWrite(
   c: Context<AppEnv>,
   deps: AppDeps,
@@ -43,7 +50,7 @@ export async function idempotentWrite(
   const key = c.req.header("Idempotency-Key");
   if (key === undefined) {
     const r = await transaction(deps.db, run, deps.clock);
-    return c.json(r.body as object, r.status);
+    return send(c, r.status, r.body);
   }
   if (!KEY.test(key)) {
     throw new AwikiError(
@@ -71,7 +78,7 @@ export async function idempotentWrite(
     const stored = await findReplay(readCtx(deps.db, deps.clock), req);
     if (!stored) return null;
     c.header("Idempotent-Replayed", "true");
-    return c.json(stored.body as object, stored.status as ContentfulStatusCode);
+    return send(c, stored.status, stored.body);
   };
   const first = await replay();
   if (first) return first;
@@ -85,7 +92,7 @@ export async function idempotentWrite(
       },
       deps.clock,
     );
-    return c.json(r.body as object, r.status);
+    return send(c, r.status, r.body);
   } catch (err) {
     // Lost a race with a retry of the same request: the winner committed first,
     // so this attempt failed (a unique key, or a domain error such as slug_taken

@@ -8,6 +8,7 @@ import { MANAGE_HELP } from "./help-manage.js";
 import { MCP_HELP } from "./help-mcp.js";
 import { NOTIFICATIONS_HELP } from "./help-notifications.js";
 import { PDF_HELP } from "./help-pdf.js";
+import { PROPOSAL_HELP } from "./help-proposal.js";
 import { READ_HELP } from "./help-read.js";
 import { REVIEW_HELP } from "./help-review.js";
 import { SEARCH_HELP } from "./help-search.js";
@@ -61,6 +62,7 @@ Commands:
   share-link <page>  Make a link that gives one page to whoever opens it; ls, revoke, redeem
   access             Ask for access to a page; pending and decide for managers
   fork <page>        Copy a version of a page into a new private page of yours
+  proposal …         Propose a fork back to its source; review, accept, reject
   mv <page>          Rename a page or move it to another space
   delete <page>      Move a page to the trash (--yes); restore <page> brings it back
   setup skills       Teach your coding agents to use awiki; setup hooks tells
@@ -187,6 +189,7 @@ Examples:
   ...READ_HELP,
   ...MANAGE_HELP,
   ...FORK_HELP,
+  ...PROPOSAL_HELP,
   ...HANDOFF_HELP,
   ...REVIEW_HELP,
   ...SEARCH_HELP,

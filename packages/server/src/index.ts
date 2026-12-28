@@ -26,6 +26,7 @@ import { metricsRoutes } from "./routes/metrics.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { oidcRoutes } from "./routes/oidc.js";
 import { pageRoutes } from "./routes/pages.js";
+import { proposalRoutes } from "./routes/proposals.js";
 import { readerRoutes } from "./routes/reader.js";
 import { readsRoutes } from "./routes/reads.js";
 import { searchRoutes } from "./routes/search.js";
@@ -94,6 +95,7 @@ export function createApp(given?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
     notificationRoutes(app, deps);
     pageRoutes(app, deps);
     forkRoutes(app, deps);
+    proposalRoutes(app, deps);
     versionRoutes(app, deps);
     readsRoutes(app, deps);
     assetRoutes(app, deps);

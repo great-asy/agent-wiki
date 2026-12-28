@@ -18,6 +18,8 @@ export const EVENT_TYPES = [
   "handoff.updated",
   "access.requested",
   "access.decided",
+  "merge_proposal.created",
+  "merge_proposal.updated",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -28,7 +30,7 @@ export function parseTypes(raw: string | undefined): Set<string> | null {
   if (raw === undefined || raw.trim() === "") return null;
   const out = new Set<string>();
   for (const part of raw.split(",").map((p) => p.trim())) {
-    const group = /^([a-z]+)\.\*$/.exec(part)?.[1];
+    const group = /^([a-z_]+)\.\*$/.exec(part)?.[1];
     if (group && GROUPS.has(group)) {
       for (const t of EVENT_TYPES) if (t.startsWith(`${group}.`)) out.add(t);
     } else if ((EVENT_TYPES as readonly string[]).includes(part)) {

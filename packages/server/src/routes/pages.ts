@@ -32,6 +32,7 @@ import {
   parseVisibility,
   writerOf,
 } from "../http/publish-body.js";
+import { withdrawOnForkDelete } from "../proposals/write.js";
 import { appBody, createPage, storeBody } from "../publish.js";
 import type { Ctx } from "../store/context.js";
 import { appendEvent } from "../store/events.js";
@@ -393,6 +394,8 @@ export function pageRoutes(app: Hono<AppEnv>, deps: AppDeps): void {
           actorId: auth.user.id,
           payload: { page: page.id },
         });
+        // A deleted fork withdraws its open proposal, as its owner (D55).
+        if (page.deleted_at === null) await withdrawOnForkDelete(tx, page, auth.user.id);
         const loaded = await loadPageAccess(tx, auth.actor, page.id);
         if (!loaded) throw notFound(page.id);
         return {

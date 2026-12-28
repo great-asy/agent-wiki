@@ -1,4 +1,10 @@
-import { type Actor, accessLevel, type PageAccess, readDenial } from "@awiki/core";
+import {
+  type Actor,
+  accessLevel,
+  type PageAccess,
+  proposalViewDenial,
+  readDenial,
+} from "@awiki/core";
 import type { Selectable } from "kysely";
 import type { EventsTable } from "../db/schema.js";
 
@@ -6,7 +12,7 @@ type EventRow = Selectable<EventsTable>;
 
 import type { Ctx } from "../store/context.js";
 import { json } from "../store/context.js";
-import { loadPageAccess } from "../store/pages.js";
+import { loadPageAccess, pageAccessMap } from "../store/pages.js";
 
 /**
  * Choosing the events a receiver gets (§15.2, D37). Access is decided at
@@ -17,7 +23,35 @@ import { loadPageAccess } from "../store/pages.js";
  * `access.*` events (D38) go further only to those who manage the page
  * (`accessLevel` is `manage`), and `access.decided` also to the requester
  * when it was approved: a rejection would confirm that the page exists.
+ *
+ * `merge_proposal.*` events (D55, amending D37) go only to those who may see
+ * the proposal now (`proposalViewDenial`): the target's editors and the
+ * fork's managers who can read it, never every reader of the target.
  */
+
+/** Outbox fields kept for the audit trail and never sent to anyone (D55: `audit_actor`). */
+const INTERNAL_FIELDS = ["audit_actor"] as const;
+
+const isProposalEvent = (type: string) => type.startsWith("merge_proposal.");
+
+/** The fork a proposal comes from, looked up once per selection (events never name it). */
+function proposalForks(ctx: Ctx) {
+  const cache = new Map<string, Promise<string | null>>();
+  return (proposalId: unknown): Promise<string | null> => {
+    if (typeof proposalId !== "string") return Promise.resolve(null);
+    let p = cache.get(proposalId);
+    if (!p) {
+      p = ctx.q
+        .selectFrom("merge_proposals")
+        .select("fork_page_id")
+        .where("id", "=", proposalId)
+        .executeTakeFirst()
+        .then((r) => r?.fork_page_id ?? null);
+      cache.set(proposalId, p);
+    }
+    return p;
+  };
+}
 
 /** An event as the API shows it (`Event`). */
 export interface EventJson {
@@ -43,6 +77,8 @@ const CHUNK = 200;
 const MAX_SCAN = 2000;
 
 export function eventJson(row: EventRow): EventJson {
+  const data = json.parse<Record<string, unknown>>(row.payload);
+  for (const k of INTERNAL_FIELDS) delete data[k];
   return {
     id: row.id,
     seq: Number(row.seq),
@@ -50,7 +86,7 @@ export function eventJson(row: EventRow): EventJson {
     page: row.page_id,
     actor: row.actor_id,
     created_at: row.created_at,
-    data: json.parse<Record<string, unknown>>(row.payload),
+    data,
   };
 }
 
@@ -65,10 +101,16 @@ export function deliverable(ctx: Ctx, actor: Actor, spaceId?: string | null) {
     }
     return p;
   };
+  const forkOf = proposalForks(ctx);
   return async (row: EventRow): Promise<boolean> => {
     if (row.page_id === null) return false;
     const a = await access(row.page_id);
     if (!a || (spaceId && a.spaceId !== spaceId)) return false;
+    if (isProposalEvent(row.type)) {
+      const forkId = await forkOf(json.parse<Record<string, unknown>>(row.payload).proposal);
+      if (forkId === null) return false;
+      return proposalViewDenial(actor, a, await access(forkId)) === null;
+    }
     const denial = readDenial(actor, a);
     if (denial !== null && denial.code !== "gone") return false;
     if (!row.type.startsWith("access.")) return true;
@@ -179,6 +221,36 @@ export function selectMyEvents(
             .where("requested_by", "=", userId)
             .execute(),
     ]);
+    // D55 amends D37: the fork's managers get its proposal's events too.
+    const proposalIds = [
+      ...new Set(
+        others.flatMap((r) => {
+          const p = data.get(r.id)?.proposal;
+          return isProposalEvent(r.type) && typeof p === "string" ? [p] : [];
+        }),
+      ),
+    ];
+    const forkRows =
+      proposalIds.length === 0
+        ? []
+        : await ctx.q
+            .selectFrom("merge_proposals")
+            .select(["id", "fork_page_id"])
+            .where("id", "in", proposalIds)
+            .execute();
+    const forkAccess = await pageAccessMap(
+      ctx,
+      actor,
+      forkRows.map((r) => r.fork_page_id),
+    );
+    const managedForks = new Set(
+      forkRows
+        .filter((r) => {
+          const f = forkAccess.get(r.fork_page_id);
+          return f && readDenial(actor, f) === null && accessLevel(actor, f) === "manage";
+        })
+        .map((r) => r.id),
+    );
     const asked = new Set(requested.map((r) => r.id));
     const mine = new Set([...owned.map((r) => r.id), ...followed.map((r) => r.page_id)]);
     const threads = new Set(joined.map((r) => r.thread_id));
@@ -188,6 +260,8 @@ export function selectMyEvents(
       // Who gets these is decided at delivery: the page's managers, and the requester on approval.
       if (row.type.startsWith("access.")) return true;
       if (mine.has(row.page_id as string)) return true;
+      // Whether they may see it is decided at delivery (`proposalViewDenial`).
+      if (isProposalEvent(row.type)) return managedForks.has(d.proposal as string);
       if (typeof d.thread === "string" && threads.has(d.thread)) return true;
       if (d.target === userId) return true;
       if (typeof d.handoff === "string" && asked.has(d.handoff)) return true;

@@ -47,6 +47,7 @@ import {
 import { MCP_FLAGS, mcp } from "./commands/mcp.js";
 import { NOTIFICATIONS_FLAGS, notifications } from "./commands/notifications.js";
 import { PDF_FLAGS, pdf } from "./commands/pdf.js";
+import { PROPOSAL_FLAGS, proposal } from "./commands/proposal.js";
 import { PUBLISH_FLAGS, publish } from "./commands/publish.js";
 import { PULL_FLAGS, pull } from "./commands/pull.js";
 import {
@@ -138,6 +139,7 @@ export const COMMANDS: Record<string, { flags: FlagSpec; run: Command }> = {
   "share-link": { flags: SHARE_LINK_FLAGS, run: shareLink },
   access: { flags: ACCESS_FLAGS, run: access },
   fork: { flags: FORK_FLAGS, run: fork },
+  proposal: { flags: PROPOSAL_FLAGS, run: proposal },
   mv: { flags: MV_FLAGS, run: mv },
   delete: { flags: DELETE_FLAGS, run: deleteCommand },
   restore: { flags: RESTORE_FLAGS, run: restore },
