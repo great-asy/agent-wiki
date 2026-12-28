@@ -63,6 +63,25 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
           created_at: now,
         })
         .execute();
+      // D57: the version is bilingual (its translation document is any blob here).
+      await q
+        .insertInto("version_translations")
+        .values({
+          version_id: version.id,
+          page_id: page.id,
+          source_lang: "en",
+          target_lang: "zh-CN",
+          sha256: DATA,
+          size: 5,
+          segments: 1,
+          current_count: 1,
+          stale_count: 0,
+          missing_count: 0,
+          ambiguous_count: 0,
+          verbatim_count: 0,
+          created_at: now,
+        })
+        .execute();
       const asset = newId("asset");
       await q
         .insertInto("assets")
@@ -373,6 +392,7 @@ export async function rowsOf(db: Db, pageId: string, versionId: string) {
     pages: await count(db, "pages", "id", pageId),
     versions: await count(db, "versions", "page_id", pageId),
     renditions: await count(db, "renditions", "version_id", versionId),
+    version_translations: await count(db, "version_translations", "page_id", pageId),
     assets: await count(db, "assets", "page_id", pageId),
     version_assets: await count(db, "version_assets", "version_id", versionId),
     comments: await count(db, "comments", "page_id", pageId),

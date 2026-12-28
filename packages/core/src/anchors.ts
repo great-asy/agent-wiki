@@ -47,13 +47,23 @@ export interface Rect {
 export interface PageAnchor {
   type: "page";
 }
-export interface TextAnchor {
+/**
+ * Where on a bilingual page (D57): `lang` is the translation's language when
+ * the anchor was made on the translated text (absent: the source, as for every
+ * single-language page), and `segment` the alignment key of the paragraph it
+ * is in. Shape only here; the server checks both against the anchor's version.
+ */
+export interface AnchorLanguage {
+  lang?: string;
+  segment?: string;
+}
+export interface TextAnchor extends AnchorLanguage {
   type: "text";
   quote: { exact: string; prefix?: string; suffix?: string };
   position?: { start: number; end: number };
   heading?: string;
 }
-export interface ElementAnchor {
+export interface ElementAnchor extends AnchorLanguage {
   type: "element";
   css: string;
   tag: string;
@@ -96,8 +106,25 @@ function rect(v: unknown): Rect | null {
     : null;
 }
 
+const LANG_TAG = /^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$/; // translations.ts
+const SEGMENT_KEY = /^s[1-9][0-9]{0,6}$/;
+
+/** Copies `lang` and `segment` when well formed; false when present and malformed. */
+function language(v: Obj, out: AnchorLanguage): boolean {
+  if (v.lang !== undefined) {
+    if (typeof v.lang !== "string" || !LANG_TAG.test(v.lang)) return false;
+    out.lang = v.lang;
+  }
+  if (v.segment !== undefined) {
+    if (typeof v.segment !== "string" || !SEGMENT_KEY.test(v.segment)) return false;
+    out.segment = v.segment;
+  }
+  return true;
+}
+
 function text(v: Obj): TextAnchor | null {
-  if (!keys(v, ["type", "quote", "position", "heading"], ["type", "quote"])) return null;
+  const allowed = ["type", "quote", "position", "heading", "lang", "segment"];
+  if (!keys(v, allowed, ["type", "quote"])) return null;
   const q = v.quote;
   if (!isObj(q) || !keys(q, ["exact", "prefix", "suffix"], ["exact"])) return null;
   if (!str(q.exact, 1, 1000)) return null;
@@ -116,12 +143,12 @@ function text(v: Obj): TextAnchor | null {
     if (!str(v.heading, 0, 200)) return null;
     out.heading = v.heading;
   }
-  return out;
+  return language(v, out) ? out : null;
 }
 
 function element(v: Obj): ElementAnchor | null {
-  if (!keys(v, ["type", "css", "tag", "text", "rect", "heading"], ["type", "css", "tag"]))
-    return null;
+  const allowed = ["type", "css", "tag", "text", "rect", "heading", "lang", "segment"];
+  if (!keys(v, allowed, ["type", "css", "tag"])) return null;
   if (!str(v.css, 1, 500) || typeof v.tag !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(v.tag))
     return null;
   const out: ElementAnchor = { type: "element", css: v.css, tag: v.tag };
@@ -138,7 +165,7 @@ function element(v: Obj): ElementAnchor | null {
     if (!str(v.heading, 0, 200)) return null;
     out.heading = v.heading;
   }
-  return out;
+  return language(v, out) ? out : null;
 }
 
 function image(v: Obj): ImageAnchor | null {
@@ -191,6 +218,8 @@ export function parseAnchor(v: unknown): Anchor | null {
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** Bilingual pages (D57): an anchor on the translated text says which language. */
+const inLang = (lang?: string) => (lang ? ` in the ${lang} translation` : "");
 
 /**
  * The anchor in words, for agents and terminals (§11.4). Quotes are page
@@ -202,9 +231,9 @@ export function describeAnchor(a: Anchor): string {
     case "page":
       return "on the whole page";
     case "text":
-      return `on text "${clip(a.quote.exact, 200)}"${under(a.heading)}`;
+      return `on text "${clip(a.quote.exact, 200)}"${under(a.heading)}${inLang(a.lang)}`;
     case "element":
-      return `on element <${a.tag}>${a.text ? ` "${clip(a.text, 80)}"` : ""}${under(a.heading)}`;
+      return `on element <${a.tag}>${a.text ? ` "${clip(a.text, 80)}"` : ""}${under(a.heading)}${inLang(a.lang)}`;
     case "image":
       return a.rect
         ? `on region ${pct(a.rect.w)}×${pct(a.rect.h)} at (${pct(a.rect.x)}, ${pct(a.rect.y)}) of image ${clip(a.src, 120)}`

@@ -63,9 +63,52 @@ const SEED = [
   `INSERT INTO page_forks (page_id, source_page_id, source_version_id, created_by, created_at) VALUES ('pg_other0000000', 'pg_page00000000', 'v_v1v1v1v1v1v1', 'usr_alice0000000', ${T})`,
   `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, created_at, updated_at) VALUES ('mp_open0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'open', 'usr_alice0000000', ${T}, ${T})`,
   `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, result_version_id, created_at, updated_at) VALUES ('mp_done0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'accepted', 'usr_alice0000000', 'usr_alice0000000', ${T}, 'v_v2v2v2v2v2v2', ${T}, ${T})`,
+  // D57: v2 of pg_page is bilingual (English source, Simplified Chinese translation).
+  `INSERT INTO version_translations (version_id, page_id, source_lang, target_lang, sha256, size, segments, current_count, stale_count, missing_count, ambiguous_count, verbatim_count, created_at) VALUES ('v_v2v2v2v2v2v2', 'pg_page00000000', 'en', 'zh-CN', '${"a".repeat(64)}', 5, 4, 1, 1, 1, 0, 1, ${T})`,
   // An approved, unconsumed CLI login.
   `INSERT INTO cli_logins (poll_hash, code, requested_scopes, user_id, scopes, created_at, expires_at, approved_at) VALUES ('${"c".repeat(64)}', 'ABCD-EFGH', '["read","write"]', 'usr_alice0000000', '["read"]', ${T}, ${T + 600_000}, ${T})`,
 ];
+
+/** A version_translations row for v1 of pg_page (valid unless `over` breaks it), D57. */
+function translationRow(over: Record<string, string | number> = {}): string {
+  const row: Record<string, string | number> = {
+    version_id: "'v_v1v1v1v1v1v1'",
+    page_id: "'pg_page00000000'",
+    source_lang: "'en'",
+    target_lang: "'ja'",
+    sha256: `'${"a".repeat(64)}'`,
+    size: 5,
+    segments: 2,
+    current_count: 1,
+    stale_count: 0,
+    missing_count: 1,
+    ambiguous_count: 0,
+    verbatim_count: 0,
+    created_at: T,
+    ...over,
+  };
+  return `INSERT INTO version_translations (${Object.keys(row).join(", ")}) VALUES (${Object.values(row).join(", ")})`;
+}
+
+function translationRejections(): Record<string, string> {
+  return {
+    "a second translation for one version (D57)": translationRow({
+      version_id: "'v_v2v2v2v2v2v2'",
+    }),
+    "a translation of another page's version (D57)": translationRow({
+      page_id: "'pg_other0000000'",
+    }),
+    "a translation of a missing version (D57)": translationRow({ version_id: "'v_missing00000'" }),
+    "a translation document not in blobs (D57)": translationRow({ sha256: `'${"b".repeat(64)}'` }),
+    "the same language on both sides (D57)": translationRow({ target_lang: "'en'" }),
+    "a one-letter language (D57)": translationRow({ source_lang: "'e'" }),
+    "a language tag over 12 characters (D57)": translationRow({ target_lang: "'zh-Hans-CN-xy'" }),
+    "status counts that don't add up (D57)": translationRow({ current_count: 2 }),
+    "a negative count (D57)": translationRow({ stale_count: -1, current_count: 2 }),
+    "more than 5,000 segments (D57)": translationRow({ segments: 5001, missing_count: 5000 }),
+    "a negative document size (D57)": translationRow({ size: -1 }),
+  };
+}
 
 /** Statements that must each be rejected by a constraint. */
 const REJECTED: Record<string, string> = {
@@ -102,6 +145,7 @@ const REJECTED: Record<string, string> = {
   "proposal from a page that isn't a fork (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, created_at, updated_at) VALUES ('mp_nofork000000', 'pg_page00000000', 'pg_other0000000', 'v_v1v1v1v1v1v1', 'open', 'usr_alice0000000', ${T}, ${T})`,
   // pg_other is a fork of pg_page, not of pg_third: a proposal goes to the fork's own source only.
   "proposal to a page that isn't the fork's source (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, created_at, updated_at) VALUES ('mp_elsewhere000', 'pg_other0000000', 'pg_third0000000', 'v_o1o1o1o1o1o1', 'rejected', 'usr_alice0000000', 'usr_alice0000000', ${T}, ${T}, ${T})`,
+  ...translationRejections(),
   "version number reused (I1)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_dupdupdupdup', 'pg_page00000000', 1, 'html', 'Q4', '${"a".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "version body not in blobs (I3)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_noblobnoblob', 'pg_page00000000', 2, 'html', 'Q4', '${"b".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "password page without hash (I4)": `INSERT INTO pages (id, space_id, slug, title, kind, owner_id, visibility, created_at, updated_at) VALUES ('pg_pw0000000000', 'sp_alice00000000', 'pw', 'Pw', 'html', 'usr_alice0000000', 'password', ${T}, ${T})`,
@@ -136,6 +180,7 @@ const FK_INDEXES: Record<string, [table: string, column: string]> = {
   page_forks_source_version: ["page_forks", "source_version_id"],
   merge_proposals_head: ["merge_proposals", "head_version_id"],
   merge_proposals_result: ["merge_proposals", "result_version_id"],
+  version_translations_page: ["version_translations", "page_id"],
 };
 
 /** table → sorted "column" or "column NOT NULL" entries. */

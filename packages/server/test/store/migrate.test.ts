@@ -54,6 +54,8 @@ describe("listMigrations", () => {
       "0023_read_stats.sqlite.sql",
       "0024_forks.sql",
       "0024_forks.sqlite.sql",
+      "0026_translations.sql",
+      "0026_translations.sqlite.sql",
     ]);
     expect(pg).toEqual([
       "0001_init.sql",
@@ -98,6 +100,8 @@ describe("listMigrations", () => {
       "0023_read_stats.pg.sql",
       "0024_forks.sql",
       "0024_forks.pg.sql",
+      "0026_translations.sql",
+      "0026_translations.pg.sql",
     ]);
     expect(listMigrations("pg").map((m) => m.id)).toEqual([
       "0001_init",
@@ -142,6 +146,8 @@ describe("listMigrations", () => {
       "0023_read_stats",
       "0024_forks",
       "0024_forks",
+      "0026_translations",
+      "0026_translations",
     ]);
   });
 
