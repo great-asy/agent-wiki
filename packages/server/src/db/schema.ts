@@ -469,6 +469,29 @@ export interface SearchChunksTable {
   text: string;
   /** `text` and `heading` as ASCII tokens (core/search-terms.ts). */
   terms: string;
+  /** Null for the source's chunks; the target language for a translation's (0026, D57). */
+  lang: string | null;
+}
+
+/**
+ * The aligned translation of a bilingual version (0026, §7.11, D57): written
+ * with the version, never updated. The document is a blob; the counts are
+ * `translationCounts` at publish time.
+ */
+export interface VersionTranslationsTable {
+  version_id: string;
+  page_id: string;
+  source_lang: string;
+  target_lang: string;
+  sha256: string;
+  size: number;
+  segments: number;
+  current_count: number;
+  stale_count: number;
+  missing_count: number;
+  ambiguous_count: number;
+  verbatim_count: number;
+  created_at: number;
 }
 
 /** A link from one page's live version to another page (0012, §13.4). */
@@ -547,6 +570,7 @@ export interface Database {
   merge_proposals: MergeProposalsTable;
   search_pages: SearchPagesTable;
   search_chunks: SearchChunksTable;
+  version_translations: VersionTranslationsTable;
   page_refs: PageRefsTable;
   page_links: PageLinksTable;
   share_links: ShareLinksTable;
@@ -748,7 +772,22 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "updated_at",
   ],
   search_pages: ["page_id", "version_id", "slug", "indexer", "indexed_at"],
-  search_chunks: ["id", "page_id", "version_id", "ordinal", "heading", "text", "terms"],
+  search_chunks: ["id", "page_id", "version_id", "ordinal", "heading", "text", "terms", "lang"],
+  version_translations: [
+    "version_id",
+    "page_id",
+    "source_lang",
+    "target_lang",
+    "sha256",
+    "size",
+    "segments",
+    "current_count",
+    "stale_count",
+    "missing_count",
+    "ambiguous_count",
+    "verbatim_count",
+    "created_at",
+  ],
   page_refs: ["page_id", "target_id"],
   page_links: ["page_id", "url", "rel", "position", "created_by", "created_at"],
   page_vectors: [

@@ -189,6 +189,9 @@ describe("route contract", () => {
     "POST /merge-proposals/{merge_proposal_id}/accept",
     "POST /merge-proposals/{merge_proposal_id}/reject",
     "POST /merge-proposals/{merge_proposal_id}/withdraw",
+    // v0.6 bilingual pages (D57)
+    "GET /pages/{page_id}/translation",
+    "POST /pages/{page_id}/translation",
     // §18.6 metrics (#156); outside /api/v1
     "GET /metrics",
   ].sort();

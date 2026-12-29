@@ -185,6 +185,8 @@ async function purgePages(tx: Ctx, ids: string[]): Promise<PurgeCounts> {
 
   // Versions last: their bodies and renditions stay in `blobs`.
   await q.deleteFrom("renditions").where("version_id", "in", versionIds).execute();
+  // A bilingual version's translation row (D57); its document stays in `blobs`.
+  await q.deleteFrom("version_translations").where("page_id", "in", ids).execute();
   // Assets: gone with the page, except ones other pages' versions still show.
   // Those stay with their owner; readers of those pages keep seeing them.
   await q.deleteFrom("version_exports").where("version_id", "in", versionIds).execute();

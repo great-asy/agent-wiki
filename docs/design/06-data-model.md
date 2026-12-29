@@ -351,6 +351,10 @@ CREATE TABLE blob_uploads (                      -- files are sent ahead of the 
 
 `0024_forks` (D55, §7.10): `page_forks (page_id, source_page_id, source_version_id, created_by, created_at)`, one immutable row per fork whose base is a version of its source (composite foreign key to `versions (page_id, id)`); `merge_proposals` (`mp_…`) with a pinned `head_version_id` of the fork, `state` in `open | accepted | rejected | withdrawn`, `result_version_id` of the target exactly when accepted, a target that is the fork's own source (`(fork_page_id, target_page_id)` references `page_forks (page_id, source_page_id)`), and at most one open proposal per fork (partial unique index). Neither table grants access; both go with either page on purge.
 
+### Bilingual versions (v0.6)
+
+`0026_translations` (D57, §7.11): `version_translations (version_id, page_id, source_lang, target_lang, sha256, size, segments, current_count, stale_count, missing_count, ambiguous_count, verbatim_count, created_at)`, one immutable row per bilingual version, written in the version's transaction; the translation document itself is a blob, like the body. A composite foreign key keeps it on a version of its page; `CHECK`s keep the languages different and the counts adding up to `segments` (≤ 5,000). No row means a single-language version. The same migration adds `search_chunks.lang` (NULL for the source's chunks, the target language for the translation's) and makes chunks unique per language, `(page_id, COALESCE(lang, ''), ordinal)` in place of 0012's `(page_id, ordinal)`: each language numbers its own chunks. SQLite rebuilds the table for it, keeping row ids (the full-text index's rowids), triggers and indexes. Neither grants access; rows go with their versions on purge.
+
 ### PDFs and covers (v0.4)
 
 ```sql
@@ -446,3 +450,4 @@ Per-dialect files add the text index over `terms`:
 | I5 | A thread's `state` lives on its root only | App check |
 | I6 | An alias never shadows a live page address | Rename/move transaction deletes conflicting alias; publish to an aliased address takes over the slug only with `--slug` explicitly (D13) |
 | I7 | Personal space name = user handle; one personal space per user | Created with the user in one transaction; partial unique index for one per user |
+| I8 | A version's translation is written with it and never changes; its document has one slot per source segment | Inserted in the publish transaction (§7.11); primary key on `version_id`; `buildTranslation` / `carryTranslation` produce one slot per `translationSegments` entry (D57) |

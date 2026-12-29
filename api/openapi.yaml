@@ -66,6 +66,8 @@ tags:
     description: Handing a comment thread to the page author's agent (§11.5, §11.6, D21).
   - name: forks
     description: Forking a version of a page, and proposing a fork's version back to its source (§7.10, D55).
+  - name: translations
+    description: Bilingual pages, a source and its aligned translation in one version, and translation freshness (§7.11, D57).
 
 paths:
   # ───────────────────────────── system ─────────────────────────────
@@ -1655,8 +1657,15 @@ paths:
           then the base name of `provenance.source` without its extension, then `Untitled`.
         - Without `slug`, one is derived from the resulting title (`untitled` when nothing
           is left), de-duplicated with `-2`, `-3`; derived slugs never take over an alias.
+        - `translation` (D57) makes version 1 bilingual: one entry per source paragraph
+          (`translationSegments`), keys `s1`…`sN`. Refusals are `400 invalid_argument` with the
+          reasons of `TranslationInput`; nothing is created. Without it (or `null`) the page is
+          single-language, exactly as before.
 
-        CLI `awiki publish <file>` (first publish of a file).
+        CLI `awiki publish <file>` (first publish of a file); bilingual:
+        `awiki publish <file> --source-lang <tag> --target-lang <tag> --translation <file>`
+        (a translated file written in parallel, split by `splitParallel`) or
+        `--translation-json <doc.json>` (a `TranslationInput`, e.g. from `awiki translation pull`).
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -1845,8 +1854,17 @@ paths:
       description: |
         `canEdit` and the `write` scope (§7.3). Never overwrites silently (hard rule 4):
 
-        - Same body sha256, kind and title as the live version → `200` with
+        - Same body sha256, kind and title as the live version, **and the same translation**
+          (the same document sha256, or no translation on either) → `200` with
           `unchanged: true` and the live version; no version is created (§7.7).
+        - `translation` (D57): absent → the live version's translation, if any, is **carried
+          over** the new source (`carryTranslation`: unchanged and moved paragraphs stay
+          current, edited ones become `stale`, new ones `missing`, splits and joins
+          `ambiguous`), `provenance.translation.op = "carry"`; so `awiki publish` of the source
+          alone keeps every translation and only flags what changed. An object → that whole
+          translation (`op: "set"`), keys carried from the live version where paragraphs
+          continue. `null` → the new version has none (`op: "remove"`). A switch to `app`
+          drops it (`remove`). Refusals: `400 invalid_argument`, see `TranslationInput`.
         - `base_version` is not the live version and `force` is not set → `409 conflict`,
           `reason: "stale_base"`, with `base`, `live` and `next` (`awiki pull …`, `awiki diff …`).
         - `force: true` publishes anyway; the version is marked `forced` and the provenance
@@ -1860,7 +1878,8 @@ paths:
         - Version numbers are gap-free; concurrent publishes on the same base produce one
           success and conflicts for the rest (invariant I1).
 
-        CLI `awiki publish <file>` (bound file).
+        CLI `awiki publish <file>` (bound file); `--translation <file>`,
+        `--translation-json <doc.json>` or `--no-translation` as for `createPage`.
       parameters:
         - $ref: "#/components/parameters/PageIdPath"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1944,9 +1963,13 @@ paths:
         `canRead`. Served as data, never rendered on the platform origin (hard rule 7):
         `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
         An `app` version's body is its manifest. CLI `awiki content`, and `awiki pull`.
+        With `lang` set to a bilingual version's target language, the translated body (D57),
+        served the same way (CLI `awiki content <page> --lang <tag>`); it is derived, so its
+        `ETag` is the sha256 of the translated bytes and `awiki pull` never binds it to a file.
       parameters:
         - $ref: "#/components/parameters/PageIdPath"
         - $ref: "#/components/parameters/VersionQuery"
+        - $ref: "#/components/parameters/LangQuery"
       responses:
         "200":
           description: The body bytes.
@@ -1958,6 +1981,11 @@ paths:
             X-Awiki-Version-Number:
               description: Number of the version served.
               schema: { type: integer, minimum: 1 }
+            Content-Language:
+              description: |
+                Bilingual versions only (D57): the language served, the source's or the
+                translation's. Absent for single-language versions.
+              schema: { type: string }
             ETag:
               description: The body's sha256, quoted.
               schema: { type: string }
@@ -1981,9 +2009,17 @@ paths:
         `canRead` (§13.1). `section` returns only that heading's section; `format=data` /
         `format=checks` return only those parts. The text is the author's, not the server's:
         clients that hand it to an agent wrap it as untrusted (hard rule 8). CLI `awiki read`.
+
+        Bilingual versions (D57): without `lang` (or with the source language) this is the
+        source's rendition, the same as before the version had a translation, so
+        `RENDITION_REVISION` doesn't change. With the target language it is the rendition of
+        the translated body (`LangQuery`), computed on read and not stored in v0.6, with
+        `lang` and `translation` (its counts, so an agent knows how much is stale or missing)
+        in the answer. CLI `awiki read <page> --lang <tag>`.
       parameters:
         - $ref: "#/components/parameters/PageIdPath"
         - $ref: "#/components/parameters/VersionQuery"
+        - $ref: "#/components/parameters/LangQuery"
         - name: section
           in: query
           description: Heading text (case-insensitive); `404` when no such section.
@@ -2121,8 +2157,14 @@ paths:
       description: |
         `canRead`. `mode=text` diffs the bodies; `mode=markdown` diffs the renditions.
         `to` defaults to the live version. CLI `awiki diff --from --to [--rendered]`.
+
+        With `lang` (D57), the translated bodies (or their renditions) of both versions are
+        diffed, so a version that only changed the translation shows what changed; a side
+        without that translation is `400` (`field: "lang"`, `reason: "unknown_lang"`).
+        CLI `awiki diff … --lang <tag>`.
       parameters:
         - $ref: "#/components/parameters/PageIdPath"
+        - $ref: "#/components/parameters/LangQuery"
         - name: from
           in: query
           required: true
@@ -2155,6 +2197,141 @@ paths:
         "410": { $ref: "#/components/responses/Gone" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /pages/{page_id}/translation:
+    get:
+      tags: [translations]
+      operationId: getTranslation
+      summary: A version's translation, paragraph by paragraph, with freshness
+      description: |
+        `canRead` (tokens `read`), as for the version's body: the translation is part of the
+        version (D57). Unreadable → `404`; deleted → `410`/`404` (§12.9); a version without a
+        translation → `409 conflict`, `reason: "no_translation"`, with `next` to publish one.
+
+        Every source segment in order, each with its alignment key, its source span and text,
+        its translation, the source text that translation covers and its status (`current`,
+        `stale`, `missing`, `ambiguous`, `verbatim`; `TranslationStatus`). A stale segment
+        shows its previous translation and both source texts, so the reader can show what
+        changed (#224); an ambiguous one lists `previous`. `status` filters the segments
+        returned (counts are always of the whole version). The reader's side-by-side view and
+        `awiki translation status --json` read this; nothing is computed from other versions.
+
+        `format=document` returns the `TranslationInput` instead: positional, without keys,
+        exactly what a publish takes, so `awiki translation pull` → edit →
+        `awiki publish --translation-json` round-trips, and sending it back unchanged with an
+        unchanged body is `unchanged` (§7.7).
+
+        All text here is page content: CLI and MCP wrap it as untrusted (hard rule 8).
+        CLI `awiki translation status <page>[@version] [--status stale,missing,ambiguous] --json`,
+        `awiki translation pull <page>[@version] --out <doc.json>`.
+      parameters:
+        - $ref: "#/components/parameters/PageIdPath"
+        - $ref: "#/components/parameters/VersionQuery"
+        - name: status
+          in: query
+          description: Comma-separated `TranslationStatus` values; only those segments.
+          schema: { type: string, maxLength: 64, pattern: "^[a-z]+(,[a-z]+)*$" }
+        - name: format
+          in: query
+          schema: { type: string, enum: [segments, document], default: segments }
+      responses:
+        "200":
+          description: The translation of the version served (the live one without `version`).
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/TranslationView"
+                  - $ref: "#/components/schemas/TranslationInput"
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+    post:
+      tags: [translations]
+      operationId: updateTranslation
+      summary: Replace the translation of some paragraphs (a new version)
+      description: |
+        `canEdit` and the `write` scope, as for publishing (§7.3, D57): no permission rule of
+        its own (hard rule 6). The reader's "Update translation" and
+        `awiki translation set` call it. No external translation provider is involved: the
+        caller sends the text.
+
+        - **Hard rule 4**: `base_version` must be the live version, else `409 conflict`,
+          `reason: "stale_base"`, with `base` and `live`; there is no `force`. Read the status
+          again and retry.
+        - **Only against the expected source**: each entry names the source text its writer
+          translated (`expect_source`, compared normalized). If a named segment's source on the
+          live version is different, nothing is written: `409 conflict`,
+          `reason: "source_changed"`, `details.segments` = the keys with their status now
+          (never text), `next` the status command.
+        - **Only the named segments change.** Every other entry, current, stale, missing or
+          ambiguous, written by a person or a machine, is kept exactly. `text: null` clears a
+          translation (the segment becomes `missing`). A written segment covers the live source
+          and becomes `current`; its `previous` list is dropped.
+        - **Confirming a stale translation** (#224): when the edit didn't change what the
+          translation says, send the same `text` with the new source as `expect_source`; the
+          entry then covers the new source and is `current` (`changed` names it; `origin` is
+          the writer's, as for any write).
+        - **Redoing an ambiguous run** (a split, a join, or an edit next to an insertion, which
+          the alignment can't tell apart): write each segment of the run, each against its own
+          `expect_source`, using the run's `previous` translations as the starting point.
+          `previous` is how nothing is lost here; it goes once the segment is written.
+        - **Refusals** (`400 invalid_argument`, `field: "segments"`, `details.at` = keys):
+          `unknown_segment`, `duplicate_segment`, `verbatim_segment`, `empty_text`,
+          `text_too_long`, `segment_structure` (the text would add or remove a paragraph); the
+          live version has no translation → `409 no_translation`.
+        - **A new version**: the live body (same sha256), kind and title, the updated
+          translation document; `provenance.translation = { op: "update", segments: [keys
+          written], origin }`; `page.published` as for any publish. Nothing changed (every text
+          already there) → `200`, `unchanged: true`.
+        - Retries: an `Idempotency-Key` replays; without one, a retry after success is
+          `unchanged` or `stale_base`, never a second version. Concurrent updates on the same
+          base: one wins the live-number CAS (§7.3), the others get `stale_base`, even when they
+          name other segments.
+
+        CLI `awiki translation set <page> --base <v> --segment <key> --expect-source <text|@file>
+        (--text <text|@file> | --clear) [--origin human|machine] [--json]`, or
+        `--file <updates.json>` for many.
+      parameters:
+        - $ref: "#/components/parameters/PageIdPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTranslationRequest" }
+      responses:
+        "200":
+          description: Unchanged; `unchanged` is `true` and `version` is the live version.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateTranslationResult" }
+        "201":
+          description: A new version with the updated translation.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateTranslationResult" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /pages/{page_id}/passes:
     post:
       tags: [pages]
@@ -2174,6 +2351,15 @@ paths:
               type: object
               properties:
                 version: { $ref: "#/components/schemas/VersionSelector" }
+                lang:
+                  type: string
+                  minLength: 2
+                  maxLength: 12
+                  description: |
+                    Bilingual versions (D57): a pass for the translated body in this language,
+                    rendered on the content origin in the same sandbox and CSP as the source
+                    (hard rule 7). Rules as `LangQuery`. The pass names the version and the
+                    language; it serves nothing else.
       responses:
         "201":
           description: Pass issued.
@@ -4444,6 +4630,26 @@ components:
       in: query
       description: Omit for the live version (D12).
       schema: { $ref: "#/components/schemas/VersionSelector" }
+    LangQuery:
+      name: lang
+      in: query
+      description: |
+        Bilingual versions (D57): the translation's language serves the **translated body**
+        (`composeTranslation`: each current or stale translation in place of its paragraph, the
+        source kept where there is none). Omitted, or the version's `source_lang`: the source,
+        exactly as for a single-language page. Case-insensitive; compared in canonical form
+        (`zh-cn` = `zh-CN`); a value that isn't a tag → `400 invalid_argument`, `details:
+        { field: "lang", reason: "invalid_lang" }`.
+
+        **A language the version doesn't have** (D57, "Compatibility", *to confirm*): a
+        single-language version, or a bilingual one in neither of its languages, answers with
+        the **source**, not an error, and says what it served: `Rendition.lang` (`null` for a
+        single-language version, else its `source_lang`) and, for content, `Content-Language`
+        (absent for a single-language version). So `awiki read --lang zh-CN` works across
+        pages, older single-language versions included, and an agent checks `lang` rather
+        than an exit code. `diff` is the exception: it can't compare a translation with a
+        source, so a side without that translation is a `400` (see there).
+      schema: { $ref: "#/components/schemas/LangTagInput" }
     Limit:
       name: limit
       in: query
@@ -4689,8 +4895,22 @@ components:
                 proposal_state,
                 stale_head,
                 merge_conflict,
+                source_changed,
+                no_translation,
               ],
           }
+        segments:
+          type: array
+          maxItems: 5000
+          description: |
+            `source_changed` (D57): the named segments whose source is no longer the text
+            their writer translated, with their status now. Keys and statuses, never text.
+          items:
+            type: object
+            required: [key, status]
+            properties:
+              key: { $ref: "#/components/schemas/SegmentKey" }
+              status: { $ref: "#/components/schemas/TranslationStatus" }
         proposal:
           type: object
           description: "`proposal_open`, `proposal_state`, `stale_head`, `merge_conflict`: the proposal and its state."
@@ -5170,6 +5390,21 @@ components:
           description: |
             Opaque per-version marker. A change requires fetching the rendition again,
             even if the version is unchanged (e.g. new renderer or image captions).
+        translation:
+          description: |
+            Bilingual pages (D57): the live version's languages, so the mount also fetches
+            `GET /pages/{id}/rendition?lang=<target_lang>` into `<file>.<target_lang>.md`, and
+            removes that file when this becomes null. A translation change is a new version, so
+            it is an upsert like any other. Null for a single-language page. Both files carry
+            the version's one `title` (D28: titles aren't translated, D57).
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [source_lang, target_lang]
+              properties:
+                source_lang: { $ref: "#/components/schemas/LangTag" }
+                target_lang: { $ref: "#/components/schemas/LangTag" }
+            - type: "null"
     KbRemoval:
       type: object
       additionalProperties: false
@@ -5695,6 +5930,24 @@ components:
             start: { type: integer, minimum: 0 }
             end: { type: integer, minimum: 0 }
         heading: { type: string, maxLength: 200, description: Nearest heading above. }
+        lang: { $ref: "#/components/schemas/AnchorLang" }
+        segment: { $ref: "#/components/schemas/AnchorSegment" }
+    AnchorLang:
+      $ref: "#/components/schemas/LangTagInput"
+      description: |
+        Bilingual pages (D57): the anchor was made on the translated text, in this language.
+        Sent in any case, stored and answered in canonical case (`zh-cn` → `zh-CN`), by the
+        same rule as a translation's languages (`canonicalLang`, `core/lang-tags.ts`).
+        Absent: on the source, as on every single-language page. It must be
+        the anchor version's `target_lang`, else `400 invalid_argument`, `field: "anchor"`,
+        `reason: "unknown_lang"`. Re-anchoring (§11.3) and `found_in_live` (D17) look only in
+        that language's text; a live version without it answers `found_in_live: false`.
+    AnchorSegment:
+      $ref: "#/components/schemas/SegmentKey"
+      description: |
+        Bilingual pages (D57): the alignment key of the paragraph the anchor is in, on its
+        version (`unknown_segment` otherwise). Re-anchoring looks in that paragraph first,
+        wherever it moved, then in the rest of the same language's text.
     ElementAnchor:
       type: object
       required: [type, css, tag]
@@ -5707,6 +5960,8 @@ components:
           { type: string, maxLength: 120, description: The element's first 120 characters of text. }
         rect: { $ref: "#/components/schemas/Rect", description: Fractions of the document size. }
         heading: { type: string, maxLength: 200 }
+        lang: { $ref: "#/components/schemas/AnchorLang" }
+        segment: { $ref: "#/components/schemas/AnchorSegment" }
     ImageAnchor:
       type: object
       required: [type, src]
@@ -5973,6 +6228,12 @@ components:
         heading:
           type: [string, "null"]
           description: Path of headings above the match, "Numbers › Latency". Null for title matches.
+        lang:
+          type: [string, "null"]
+          description: |
+            Bilingual pages (D57): the translation's language when the best match is in the
+            translated text; null when it is in the source (and for every single-language
+            page). A page is still listed once.
         snippet:
           oneOf:
             - type: object
@@ -6150,6 +6411,12 @@ components:
             Where this page was forked from (D55), or null: null when it isn't a fork, when its
             source was purged, and whenever the caller can't read the source now, so a reader
             of a shared fork never learns that a private source exists. Sent from #231 on.
+        translation:
+          $ref: "#/components/schemas/TranslationSummaryOrNull"
+          description: |
+            The live version's translation (D57), as `Version.translation`; `null` for a
+            single-language page. Lets lists show "bilingual, 3 stale" without another request.
+            Sent from #222 on.
         cover:
           type: [string, "null"]
           description: |
@@ -6232,6 +6499,31 @@ components:
             A version made by accepting a merge proposal (D55). Only the id: never the fork or
             the proposer, who answer only through the proposal to those who may see it. A
             fork's version 1 carries no source either; that is `Page.forked_from`.
+        translation:
+          type: object
+          readOnly: true
+          description: |
+            Bilingual pages (D57): what this version did to the translation. `set`: a whole
+            translation was sent; `update`: the keys in `segments` were rewritten (`origin` as
+            declared); `remove`: the translation was dropped; `carry`: the source changed and
+            the previous version's translation was carried over (`segments` absent; the
+            version's counts say what became stale). Absent when the version has no translation
+            and its base had none.
+          required: [op]
+          properties:
+            op: { $ref: "#/components/schemas/TranslationOp" }
+            segments:
+              type: array
+              maxItems: 5000
+              items: { $ref: "#/components/schemas/SegmentKey" }
+            origin: { $ref: "#/components/schemas/TranslationOrigin" }
+            dropped:
+              type: array
+              maxItems: 5000
+              description: |
+                `carry` only: keys whose `previous` list was dropped so the carried document
+                fits its 10 MiB (`TranslationInput`, "Sizes"). Absent when none was.
+              items: { $ref: "#/components/schemas/SegmentKey" }
     Version:
       type: object
       required: [id, number, kind, title, note, size, sha256, author, base, forced, created_at]
@@ -6249,6 +6541,13 @@ components:
         provenance:
           $ref: "#/components/schemas/Provenance"
           description: Present only for page managers and the version's author.
+        translation:
+          $ref: "#/components/schemas/TranslationSummaryOrNull"
+          description: |
+            Bilingual versions (D57): languages, document hash and freshness counts; `null` for
+            a single-language version, which every version published before #222 is. Sent from
+            #222 on; a client that doesn't know it sees an ordinary version, whose `sha256` is
+            the source body's.
         created_at: { $ref: "#/components/schemas/Timestamp" }
     PublishFields:
       type: object
@@ -6273,6 +6572,17 @@ components:
           }
         note: { type: string, maxLength: 200, description: "One line: what changed." }
         provenance: { $ref: "#/components/schemas/Provenance" }
+        translation:
+          description: |
+            Bilingual pages (D57). An object: this whole translation, aligned to the `content`
+            sent. `null`: no translation. Absent: none on create; on update, the live
+            version's translation carried over the new source (`publishVersion`). Not with
+            `manifest` (`unsupported_kind`). **Assets** (D44, D57): images the translated
+            texts name (`![](/assets/ast_…)`, `<img src="/assets/ast_…">`, current and stale
+            entries, not `previous`) are linked into `version_assets` like those of `content`,
+            by the same rule (those the publisher can read), and the others come back in
+            `missing_assets`. Sizes: see `TranslationInput`.
+          oneOf: [{ $ref: "#/components/schemas/TranslationInput" }, { type: "null" }]
     AppManifestInput:
       type: object
       description: |
@@ -6390,6 +6700,271 @@ components:
             the publisher can't read them. Absent when there are none.
           items: { $ref: "#/components/schemas/AssetId" }
 
+    # ── translations (§7.11, D57) ──
+    LangTag:
+      type: string
+      description: |
+        A language: BCP 47 language, optional script and region, nothing else (`en`, `zh-CN`,
+        `zh-Hans`, `pt-BR`, `es-419`), in canonical case (`LANG_TAG` in
+        `core/translations.ts`). Requests may use any case; answers are canonical. Declared by
+        the writer; the server never detects a language. Otherwise `400 invalid_argument`,
+        `reason: "invalid_lang"`.
+      pattern: "^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$"
+      examples: [en, zh-CN]
+    LangTagInput:
+      type: string
+      description: A `LangTag` in any case (`zh-cn` is `zh-CN`).
+      minLength: 2
+      maxLength: 12
+      pattern: "^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?$"
+    SegmentKey:
+      type: string
+      description: |
+        Alignment key of one source paragraph (`s1`, `s2`, …). It follows the paragraph across
+        versions while it continues (unchanged, moved or edited), is new for a new paragraph,
+        and is never reused within a page's history (D57, "Alignment"). Up to 15 digits, so
+        `next_key` stays a safe JSON integer and a page can't run out of keys in practice
+        (5,000 new paragraphs a version for 10^11 versions).
+      pattern: "^s[1-9][0-9]{0,14}$"
+    TranslatableKind:
+      type: string
+      enum: [html, md, slides]
+      description: |
+        Kinds a version can carry a translation for (`TRANSLATABLE_KINDS`). `app` →
+        `400 invalid_argument`, `reason: "unsupported_kind"`.
+    TranslationStatus:
+      type: string
+      enum: [current, stale, missing, ambiguous, verbatim]
+      description: |
+        `current`: translated from exactly this source text. `stale`: translated from an
+        earlier text of this paragraph. `missing`: not translated. `ambiguous`: a split, join
+        or regrouping the alignment doesn't guess at; no translation, earlier ones in
+        `previous`. `verbatim`: code and the like, shown as is in every language, never
+        translated (`TRANSLATION_STATUSES`).
+    TranslationOrigin:
+      type: string
+      enum: [human, machine]
+      description: |
+        Who wrote a translation, as its writer declares: a person, or a machine (an agent, a
+        tool). Informational: it changes no rule. Default `human` for a browser session,
+        `machine` for a token.
+    TranslationOp:
+      type: string
+      enum: [set, update, remove, carry]
+      description: What a version did to the translation (`TRANSLATION_OPS`, D57).
+    TranslationText:
+      type: string
+      minLength: 1
+      maxLength: 100000
+      pattern: "\\S"
+      description: |
+        One paragraph's translation, in the page's own form: inline Markdown for `md` (line
+        breaks allowed except in headings; no blank line), the element's inner HTML for `html`
+        and `slides`. It is author content like the body: rendered only on the content origin
+        in the sandbox (hard rule 7), wrapped as untrusted for agents (hard rule 8). It must
+        keep the paragraph one paragraph (`segment_structure` otherwise).
+    PreviousTranslation:
+      type: object
+      additionalProperties: false
+      required: [text, covers]
+      properties:
+        text: { type: string, maxLength: 100000 }
+        covers:
+          { type: string, maxLength: 100000, description: The source text it was translated from. }
+    TranslationInputSegment:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          oneOf: [{ $ref: "#/components/schemas/TranslationText" }, { type: "null" }]
+          description: The translation, or null (missing; always null for a verbatim segment).
+        covers:
+          type: string
+          maxLength: 100000
+          description: |
+            The source text this translation was made from; default the segment's text as
+            published now. Sent by `?format=document` so a stale translation round-trips stale.
+        origin: { $ref: "#/components/schemas/TranslationOrigin" }
+        previous:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/PreviousTranslation" }
+          description: "Only with `text: null`, so an ambiguous segment round-trips."
+    TranslationInput:
+      type: object
+      additionalProperties: false
+      description: |
+        A whole translation, one entry per source segment in order (`translationSegments` of
+        the body published with it), no keys: the server assigns them (D57, "Publishing").
+        `400 invalid_argument` (`details.field`, `reason`, and `at` = segment indexes,
+        `expected`/`got` for counts): `unsupported_kind`, `invalid_lang`, `same_lang`,
+        `segment_count`, `too_many_segments` (over 5,000), `verbatim_segment`, `empty_text`,
+        `text_too_long`, `segment_structure`.
+
+        **Sizes** (D57, *to confirm*): `content` keeps its own 10 MiB (D18). The translation
+        document the server stores (canonical JSON, `covers` and `previous` included) has its
+        own 10 MiB, apart from the body's, measured after it is built → `413
+        payload_too_large`, `details: { reason: "translation", limit, size }`. The request's
+        JSON (body, translation and escaping together) may be up to 24 MiB on the publish
+        routes and `POST /pages/{page_id}/translation`; larger is refused unread (`413`,
+        `{ limit, size }`). A publish **without** `translation` that carries the live one over
+        a new source (`carryTranslation`) can grow it, because an ambiguous run copies the
+        old translations onto each of its segments: the server then drops `previous` lists
+        from the last segment back until the document fits (those segments become `missing`;
+        the earlier version keeps them; `provenance.translation.dropped` lists their keys),
+        and if it still doesn't fit the publish is `413` with `reason: "translation"`. The
+        hint says to publish with `translation: null` (`--no-translation`) or a smaller
+        translation; nothing is written.
+      required: [source_lang, target_lang, segments]
+      properties:
+        source_lang: { $ref: "#/components/schemas/LangTagInput" }
+        target_lang: { $ref: "#/components/schemas/LangTagInput" }
+        segments:
+          type: array
+          maxItems: 5000
+          items: { $ref: "#/components/schemas/TranslationInputSegment" }
+    TranslationSummary:
+      type: object
+      description: |
+        A version's translation in numbers, from `version_translations` (0026) without reading
+        the document. Counts are of segments; they add up to `segments`.
+      required:
+        [
+          source_lang,
+          target_lang,
+          sha256,
+          size,
+          segments,
+          current,
+          stale,
+          missing,
+          ambiguous,
+          verbatim,
+        ]
+      properties:
+        source_lang: { $ref: "#/components/schemas/LangTag" }
+        target_lang: { $ref: "#/components/schemas/LangTag" }
+        sha256: { $ref: "#/components/schemas/Sha256" }
+        size: { type: integer, minimum: 0 }
+        segments: { type: integer, minimum: 0, maximum: 5000 }
+        current: { type: integer, minimum: 0 }
+        stale: { type: integer, minimum: 0 }
+        missing: { type: integer, minimum: 0 }
+        ambiguous: { type: integer, minimum: 0 }
+        verbatim: { type: integer, minimum: 0 }
+    TranslationSummaryOrNull:
+      oneOf: [{ $ref: "#/components/schemas/TranslationSummary" }, { type: "null" }]
+    TranslationSegment:
+      type: object
+      required:
+        [
+          key,
+          index,
+          kind,
+          status,
+          start,
+          end,
+          slide,
+          source,
+          text,
+          translation,
+          covers,
+          origin,
+          previous,
+        ]
+      properties:
+        key: { $ref: "#/components/schemas/SegmentKey" }
+        index: { type: integer, minimum: 0, description: Position among all segments. }
+        kind: { type: string, enum: [text, verbatim] }
+        status: { $ref: "#/components/schemas/TranslationStatus" }
+        start:
+          {
+            type: integer,
+            minimum: 0,
+            description: "UTF-16 offset of the span in the source body.",
+          }
+        end: { type: integer, minimum: 0 }
+        slide: { type: [integer, "null"], minimum: 0, description: 0-based slide of a deck. }
+        source:
+          type: string
+          description: The span as written, without Markdown continuation prefixes (`segmentSource`).
+        text: { type: string, description: The source text as compared (normalized). }
+        translation: { type: [string, "null"] }
+        covers:
+          type: [string, "null"]
+          description: The source text the translation was made from; differs from `text` exactly when `stale`.
+        origin:
+          oneOf: [{ $ref: "#/components/schemas/TranslationOrigin" }, { type: "null" }]
+        previous:
+          type: array
+          items: { $ref: "#/components/schemas/PreviousTranslation" }
+          description: "`ambiguous` only: the translations of the paragraphs it came from."
+    TranslationView:
+      type: object
+      required: [page, version, kind, source_lang, target_lang, counts, segments]
+      properties:
+        page: { $ref: "#/components/schemas/PageId" }
+        version: { $ref: "#/components/schemas/VersionRef" }
+        kind: { $ref: "#/components/schemas/TranslatableKind" }
+        source_lang: { $ref: "#/components/schemas/LangTag" }
+        target_lang: { $ref: "#/components/schemas/LangTag" }
+        counts:
+          type: object
+          required: [segments, current, stale, missing, ambiguous, verbatim]
+          properties:
+            segments: { type: integer, minimum: 0 }
+            current: { type: integer, minimum: 0 }
+            stale: { type: integer, minimum: 0 }
+            missing: { type: integer, minimum: 0 }
+            ambiguous: { type: integer, minimum: 0 }
+            verbatim: { type: integer, minimum: 0 }
+        segments:
+          type: array
+          maxItems: 5000
+          items: { $ref: "#/components/schemas/TranslationSegment" }
+    TranslationSegmentUpdate:
+      type: object
+      additionalProperties: false
+      required: [key, expect_source, text]
+      properties:
+        key: { $ref: "#/components/schemas/SegmentKey" }
+        expect_source:
+          type: string
+          maxLength: 100000
+          description: |
+            The source text the writer translated (`TranslationSegment.text` or `.source`;
+            compared normalized). Not the live source → `409 source_changed`.
+        text:
+          oneOf: [{ $ref: "#/components/schemas/TranslationText" }, { type: "null" }]
+          description: The new translation, or null to clear it.
+        origin: { $ref: "#/components/schemas/TranslationOrigin" }
+    UpdateTranslationRequest:
+      type: object
+      additionalProperties: false
+      required: [base_version, segments]
+      properties:
+        base_version:
+          $ref: "#/components/schemas/VersionId"
+          description: The live version the writer read the status from. No `force` (hard rule 4).
+        segments:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items: { $ref: "#/components/schemas/TranslationSegmentUpdate" }
+        note: { type: string, maxLength: 200, description: "The new version's note." }
+        provenance: { $ref: "#/components/schemas/Provenance" }
+    UpdateTranslationResult:
+      allOf:
+        - $ref: "#/components/schemas/PublishResult"
+        - type: object
+          required: [changed]
+          properties:
+            changed:
+              type: array
+              description: Keys whose entry changed; empty when `unchanged`.
+              items: { $ref: "#/components/schemas/SegmentKey" }
+
     # ── assets ──
     Sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
     AssetId: { type: string, pattern: "^ast_[0-9a-hjkmnp-tv-z]{12}$" }
@@ -6448,6 +7023,21 @@ components:
         data: { type: array, items: { $ref: "#/components/schemas/RenditionData" } }
         checks: { type: array, items: { $ref: "#/components/schemas/RenditionCheck" } }
         renderer: { type: string, examples: ["core@0.1.0"] }
+        lang:
+          oneOf: [{ $ref: "#/components/schemas/LangTag" }, { type: "null" }]
+          description: |
+            D57: the language rendered: the target's when the translated body was rendered,
+            else the version's `source_lang`. `null` (or absent, for clients of before D57)
+            for a single-language version, which declares no language, **also when `lang`
+            was asked for**: the answer is then the source, and `lang: null` says so
+            (`LangQuery`).
+        translation:
+          $ref: "#/components/schemas/TranslationSummary"
+          description: |
+            Only when the translated body was rendered (`lang` = target): how much of it is
+            current, stale, missing or ambiguous. Missing and ambiguous paragraphs are in the
+            source language; stale ones are their earlier translation. The title is the
+            version's (D28: titles aren't translated).
     RenditionData:
       oneOf:
         - $ref: "#/components/schemas/RenditionTable"

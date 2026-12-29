@@ -19,6 +19,7 @@ A publish turns some bytes into a new version of a page, or into a new page with
 | `force` | no | Publish even if `base_version` is stale. Recorded (§7.4) |
 | `visibility` | no | On create: space default. On update: unchanged unless given (needs `canManage`) |
 | `provenance` | no | §7.6 |
+| `translation` | no | Bilingual pages (§7.11, D57): a whole translation aligned to `content`; `null` removes it; absent carries the live one over the new source |
 | `Idempotency-Key` header | recommended | §9.4 |
 
 Limits (initial values, D18): body ≤ 10 MiB after asset extraction; inline `data:` images > 64 KiB are extracted to assets by the CLI (§14.1).
@@ -120,7 +121,7 @@ Provenance is visible to the page's managers (`canManage`) and to the version's 
 
 ## 7.7 Unchanged publishes
 
-Publishing bytes identical to the live version (same sha256, same kind and title) creates no version and returns `unchanged: true` with the live version. This keeps agents that republish on every run from inflating history. A changed `note` alone does not create a version.
+Publishing bytes identical to the live version (same sha256, same kind and title, and on a bilingual page the same translation document, §7.11) creates no version and returns `unchanged: true` with the live version. This keeps agents that republish on every run from inflating history. A changed `note` alone does not create a version.
 
 ## 7.8 Renames, moves, deletes
 
@@ -174,3 +175,35 @@ accept(actor, proposal, { head, base_version, content? }):
 - **Resolving a conflict** (#234) needs no route of its own: `compare` lists the regions (each side's lines) and `content?which=merged` is the same merge with diff3 markers, made from the live version and head its headers name. `splitMerge` in `core/diff/regions.ts` finds the regions in the merge by those lines under this merge's own marker labels (`proposalMarkerLabels`: `target vN`, `base vN`, `proposal mp_… vN`, the ones the server writes), not by marker-looking lines alone, and gives up rather than guess when a copy of a region with the same labels is in the text; a region at the very end gets back a side's missing final line break from that side's body. `resolveMerge` puts a body together from one pick per region (this page's, the proposal's, both, or written text). The reader's review view ("Resolve conflicts") resolves region by region this way, previewing the whole merged text (clean runs as they will be published, each conflict as picked or both sides), with a title field when both sides changed the title, and accepts with `content` (and `title`); "Discard and go back" drops the choices without sending anything. The CLI path is `awiki proposal pull --merged`, edit, `accept --file [--title]`; not accepting cancels it. Both refuse a body that still has marker lines of this merge by the same rule (`proposalMarkerLines` in `core/diff/markers.ts`: lines in the shape of the three labels with any version number, `<<<<<<< target vN`, `||||||| base vN` and `>>>>>>> proposal {this proposal} vN`, so a file pulled before live moved on is still caught, and `=======` after such a `<<<<<<<`; another proposal's `>>>>>>>` line is text); marker-like lines the page already had are text and publish. Either way the body is published as it is, onto the live version and head that were compared (`stale_base` / `stale_head` otherwise: compare again). A kind changed on both sides can't be resolved by the reviewer: `MergeComparison` has no kind, so the reader looks up the three kinds (the live version and a base on the target from the page, a base on the fork from the accepted proposal whose head it is) and blocks before publishing.
 
 Deleting a fork withdraws its open proposal; purging either page removes its lineage rows and proposals (§18.4). An accepted proposal is kept until then, so a reviewer who kept its id learns, at least 30 days after the fork was deleted, that the fork is gone for good, and nothing else about it (D55).
+
+## 7.11 Bilingual pages (v0.6)
+
+Contract: D57; schema `0026_translations`; routes under `translations` in `api/openapi.yaml`; rules in D57, with a reference implementation in `core/lang-tags.ts`, `translations.ts`, `translation-segments.ts` (`translation-markdown.ts`, `translation-html.ts`), `translation-compose.ts`, `translation-align.ts`, `translation-writes.ts`, which nothing calls at runtime before #222. Built by #222 (publish and read a pair) and #224 (stale translations).
+
+- **One version, source and translation.** The body stays the source (kind `md`, `html` or `slides`); a bilingual version also has one **translation document** (a blob by sha256, row in `version_translations`, written with the version, never updated). A version without one is single-language, so everything that reads bodies (diff, merge, forks, rendition, `found_in_live`) is unchanged.
+- **Languages**: declared BCP 47 tags (language, optional script and region), sent in any case, stored and answered in canonical case by one rule for translations and anchors (`lang-tags.ts`), source ≠ target; one target per version.
+- **Segments**: the source's paragraphs (Markdown paragraphs, headings, list items, quotes, tables; in HTML each run of inline content in a block, so text beside a nested list or an `hr` is kept), each replaced as a whole by its translation, the structure around it kept. Code (also inside list items and quotes), front matter, raw HTML blocks and link reference definitions are **verbatim**: never translated. Text is compared with whitespace normalized, a line break between CJK characters removed, so reflowing changes nothing.
+- **Sizes**: the body 10 MiB (D18); the translation document its own 10 MiB; the request's JSON 24 MiB. A carried document over its limit loses `previous` lists from the end first, then is `413 reason: "translation"`.
+- **Assets**: images the translated texts name join the body's in `version_assets` (D44), or come back in `missing_assets`.
+- **Each entry covers a source text**: the normalized text of the paragraph it was translated from. Equal to the paragraph now → `current`; different → `stale`; no entry → `missing`; a split or join the alignment won't guess at → `ambiguous`, with the earlier translations as `previous`.
+- **Publishing the source alone carries the translation over** (`carryTranslation`): unchanged and moved paragraphs keep their key and entry (current), edited ones keep theirs (stale), new ones are missing, splits and joins ambiguous, deleted ones leave. Keys (`s1`, `s2`, …) follow paragraphs and are never reused.
+- **Publishing a translation** sends one entry per segment (`TranslationInput`), positional; the server assigns keys. **Updating some paragraphs** (`POST /pages/:id/translation`) names keys, the source text each was translated from (`expect_source`) and the new text, on the live base (no `force`): a source that moved on is `409 source_changed`, and nothing else changes. Sending the same text with the new source **confirms** a stale translation (`current`); an ambiguous run (a split, a join, an edit next to an insertion) is redone segment by segment from its `previous` translations. Each is a new version; `provenance.translation` says `set`, `update`, `remove` or `carry`.
+- **Reading**: `Version.translation` (counts), `GET /pages/:id/translation` (per paragraph, with status, previous translation and both sources), `?lang=<target>` on content, rendition, diff and passes for the translated body; a language the version doesn't have serves the source with `lang: null` (single-language) or the source language, except on `diff` (`unknown_lang`). Titles aren't translated (D28). Anchors may name `lang` and `segment` (§11.2).
+
+```text
+publish(actor, page, { content, translation? }):        # §7.3, inside the same transaction
+  segs = translationSegments(kind, content)
+  if translation is object  → doc = buildTranslation(…, base = live)   # 400 on any refusal
+  elif translation is null  → doc = none                               # op: remove
+  elif live has a doc       → doc = carryTranslation(liveSegs, liveDoc, segs)   # op: carry
+                              doc = fitTranslationDocument(doc) ?? 413 translation   # drops previous from the end
+  any doc over 10 MiB       → 413 { reason: "translation" }
+  assets = assetRefs(content) ∪ translationAssetRefs(doc)                # version_assets, missing_assets (D44)
+  unchanged iff same body, kind, title and serialize(doc)
+  insert versions(…) ; if doc: blobs.put(serialize(doc)) before BEGIN; insert version_translations(counts)
+
+updateTranslation(actor, page, { base_version, segments[] }):
+  require canEdit ; base_version == live else conflict(stale_base)     # no force
+  r = applyTranslationUpdate(live body, live doc, segments)           # 400 / 409 source_changed
+  publish(live body, kind, title, doc = r.doc, provenance.translation = { op: update, segments: r.changed })
+```
