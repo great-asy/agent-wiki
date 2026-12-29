@@ -167,4 +167,18 @@ D55; the predicates are `core/permissions-forks.ts`, built only from those of §
 | Withdraw (`proposalWithdrawDenial`) | `canManage(F, "share")` now, **with or without** `canRead(S)` | `read`, `share` | Never `404`: **everyone who doesn't see it gets `204`**, the same for an unknown id and for every state, and it is withdrawn only if open and they manage F (`withdrawOutcome`). Those who see it: `403 need: manage` to a reviewer, `409 proposal_state` if closed |
 | Accept, reject (`proposalDecideDenial`) | sees it, and `canEdit(S)` | `read`, `write` | `404` if unseen; `403 need: edit` |
 
-None of these, and nothing that follows from them, gives access: no grant, share link, membership or visibility change on S or F. Readers of S who can't edit it see no proposals; readers of F who can't read S see no source. A reviewer of S sees exactly one pinned version of F through the proposal, and the assets that version shows, never F's address, other versions, other assets, comments or readers. An unlocked password makes a reader of S, never a reviewer. An admin's view of a proposal is a read and isn't audited; an admin's accept or reject on someone else's page is (§16.6).
+None of these, and nothing that follows from them, gives access: no grant, share link, membership or visibility change on S or F.
+
+## 12.12 Suggested edits (v0.6)
+
+D56; the predicates are `core/permissions-suggestions.ts`, built only from those of §12.4. *P* is the page.
+
+| Action | Who | Token scopes | Refused |
+| --- | --- | --- | --- |
+| Suggest an edit (`suggestDenial`) | `canComment(P)`: read, signed in, `display.comments` = `on` | `read`, `comment` | as for a comment: §12.9, `403 need: "comment"` (`comments_off`, `scope`) |
+| See it, its comparison, events and notifications (`suggestionViewDenial`) | `canRead(P)`, as its thread | `read` | §12.9 (`404`, or `410` to managers of a deleted page) |
+| Discuss (reply, react) | `canComment(P)`, unchanged | `comment` | as for a comment |
+| Accept (with or without a confirmed target), decline with a reason (`suggestionDecideDenial`) | `canEdit(P)` (also deployment admins, and members on an internal or public page with `link_edit`); the author's own access is not checked | `read`, `write` | `403 need: "edit"` |
+| Withdraw (`suggestionWithdrawDenial`) | its author, while `canRead(P)`, whatever `display.comments` | `read`, `comment` | `403 need: "author"` |
+
+A suggestion is seen by exactly those who see its thread; nothing about it is shown to anyone who can't read the page. Accepting writes a version as the person who accepts and gives no one access to anything. Readers of S who can't edit it see no proposals; readers of F who can't read S see no source. A reviewer of S sees exactly one pinned version of F through the proposal, and the assets that version shows, never F's address, other versions, other assets, comments or readers. An unlocked password makes a reader of S, never a reviewer. An admin's view of a proposal is a read and isn't audited; an admin's accept or reject on someone else's page is (§16.6).

@@ -450,6 +450,47 @@ export interface MergeProposalsTable {
   updated_at: number;
 }
 
+/**
+ * A suggested edit on a thread (0025, §11.8, D56): replace one span of the
+ * original version's stored body with `replacement`. The span is fixed when it
+ * is made; accepting three-way merges the result onto the live version. One
+ * per thread; it grants no access.
+ */
+export interface SuggestionsTable {
+  id: string;
+  page_id: string;
+  /** The thread's root comment, anchored on `version_id`. */
+  thread_id: string;
+  /** The original version. */
+  version_id: string;
+  /** Where the quote is in the original body (UTF-16 code units, end exclusive). */
+  source_start: number;
+  source_end: number;
+  /** As written; null once the thread's root is deleted (never while open). */
+  replacement: string | null;
+  state: "open" | "accepted" | "declined" | "withdrawn";
+  created_by: string;
+  token_id: string | null;
+  decided_by: string | null;
+  decided_token_id: string | null;
+  decision_note: string | null;
+  decided_at: number | null;
+  /** The version accepting made or kept; set exactly when `accepted`. */
+  result_version_id: string | null;
+  /** Accepted on a target an editor confirmed (#220): that live version and the span there. */
+  target_version_id: string | null;
+  target_start: number | null;
+  target_end: number | null;
+  /**
+   * The live source the confirmed target replaced, when it wasn't the quote
+   * (allowed only once the quote was gone from the live version, #218); null
+   * when it was the quote, and without a target.
+   */
+  target_text: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
 /** What was indexed for a page (0012, §13.2, D39). */
 export interface SearchPagesTable {
   page_id: string;
@@ -545,6 +586,7 @@ export interface Database {
   handoffs: HandoffsTable;
   page_forks: PageForksTable;
   merge_proposals: MergeProposalsTable;
+  suggestions: SuggestionsTable;
   search_pages: SearchPagesTable;
   search_chunks: SearchChunksTable;
   page_refs: PageRefsTable;
@@ -744,6 +786,29 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "closed_note",
     "closed_at",
     "result_version_id",
+    "created_at",
+    "updated_at",
+  ],
+  suggestions: [
+    "id",
+    "page_id",
+    "thread_id",
+    "version_id",
+    "source_start",
+    "source_end",
+    "replacement",
+    "state",
+    "created_by",
+    "token_id",
+    "decided_by",
+    "decided_token_id",
+    "decision_note",
+    "decided_at",
+    "result_version_id",
+    "target_version_id",
+    "target_start",
+    "target_end",
+    "target_text",
     "created_at",
     "updated_at",
   ],

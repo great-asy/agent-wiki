@@ -137,9 +137,9 @@ Publishing bytes identical to the live version (same sha256, same kind and title
 v0.x has no rich editor. Two browser-side writes still produce versions through the same path:
 
 - **Revert** to an older version (creates a new version with that body; base = live).
-- **Accept a suggestion** (v0.5+, §20).
+- **Accept a suggestion** (v0.6, §11.8, D56): the original version with the suggested replacement, three-way merged onto the live version; or, when the target moved, the live version with the replacement at a target the editor confirmed on it.
 
-Both carry `via: web` provenance and a base version, so the conflict rule holds for browsers as well.
+Both carry `via: web` provenance and a base version, so the conflict rule holds for browsers as well. An accepted suggestion's version also records `provenance.suggestion` (§7.6).
 
 ## 7.10 Forks and merge proposals (v0.7)
 

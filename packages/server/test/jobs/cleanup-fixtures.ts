@@ -27,7 +27,8 @@ export const MD = "b".repeat(64);
 export const DATA = "c".repeat(64);
 
 /**
- * A page with a row in every table that names a page, a version or a comment,
+ * A page with a row in every table that names a page, a version or a comment
+ * (a suggestion included),
  * as a published, reviewed, indexed page would have. `linker` links to it.
  */
 export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherId: string) {
@@ -133,6 +134,33 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
       await q
         .insertInto("reactions")
         .values({ comment_id: reply, user_id: otherId, name: "+1", created_at: now })
+        .execute();
+      // A suggested edit on the root's thread (D56), accepted on a confirmed target, all on
+      // the same version for the test, so every version it names is purged with the page.
+      await q
+        .insertInto("suggestions")
+        .values({
+          id: newId("suggestion"),
+          page_id: page.id,
+          thread_id: root,
+          version_id: version.id,
+          source_start: 0,
+          source_end: 1,
+          replacement: "x",
+          state: "accepted",
+          created_by: otherId,
+          token_id: null,
+          decided_by: ownerId,
+          decided_token_id: null,
+          decision_note: null,
+          decided_at: now,
+          result_version_id: version.id,
+          target_version_id: version.id,
+          target_start: 0,
+          target_end: 1,
+          created_at: now,
+          updated_at: now,
+        })
         .execute();
       await q
         .insertInto("handoffs")
@@ -377,6 +405,7 @@ export async function rowsOf(db: Db, pageId: string, versionId: string) {
     version_assets: await count(db, "version_assets", "version_id", versionId),
     comments: await count(db, "comments", "page_id", pageId),
     handoffs: await count(db, "handoffs", "page_id", pageId),
+    suggestions: await count(db, "suggestions", "page_id", pageId),
     grants: await count(db, "grants", "page_id", pageId),
     share_links: await count(db, "share_links", "page_id", pageId),
     access_requests: await count(db, "access_requests", "page_id", pageId),

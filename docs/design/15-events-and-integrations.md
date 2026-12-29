@@ -14,6 +14,7 @@ Every state change writes an event row **in the same transaction** as the change
 | `reaction.added`, `reaction.removed` | page, thread, comment, name |
 | `handoff.created`, `handoff.updated` | page, thread, handoff, state, target |
 | `access.requested`, `access.decided` (grant changes are `page.updated`, D37) | page, request, requester, scope; managers only, and the requester on approval (D38) |
+| `suggestion.created`, `suggestion.updated` (v0.6) | page, thread, suggestion, state, original version, result; delivered like comment events, never the quote or the replacement (D56) |
 | `merge_proposal.created`, `merge_proposal.updated` (v0.7) | page (the target), proposal, state, head, result; only to those who may see the proposal at delivery (§12.11), never the fork's id (D55). Forking writes `page.created` on the fork only, and nothing on the source |
 
 Payloads contain ids and metadata, **never page or comment bodies and never titles** (D37): receivers fetch what they need with their own access. The schemas are `Event` and `*EventData` in `api/openapi.yaml`.

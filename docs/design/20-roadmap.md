@@ -52,4 +52,4 @@ Order: the events contract, then comment events and SSE (with subscriptions and 
 
 ## 20.6 Later
 
-Candidates, not commitments: suggestion mode (readers propose edits, authors accept → new version); bilingual pages (paragraph-aligned translations in one version); forks and merges (contract D55 for v0.7: fork #231, proposals #233, three-way merge #234; §7.10, §12.11); app data store and rules (§14.4); whiteboards; block-level collaborative docs; groups and chat-group grants; tamper-evident audit chain; server-side team KB mirrors as git repos; embeddable pages; per-paragraph read analytics.
+Candidates, not commitments: suggestion mode (readers propose edits, authors accept → new version; contract D56 for v0.6, feature #216; §11.8, §12.12); bilingual pages (paragraph-aligned translations in one version); forks and merges (contract D55 for v0.7: fork #231, proposals #233, three-way merge #234; §7.10, §12.11); app data store and rules (§14.4); whiteboards; block-level collaborative docs; groups and chat-group grants; tamper-evident audit chain; server-side team KB mirrors as git repos; embeddable pages; per-paragraph read analytics.

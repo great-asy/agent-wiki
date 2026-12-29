@@ -63,6 +63,21 @@ const SEED = [
   `INSERT INTO page_forks (page_id, source_page_id, source_version_id, created_by, created_at) VALUES ('pg_other0000000', 'pg_page00000000', 'v_v1v1v1v1v1v1', 'usr_alice0000000', ${T})`,
   `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, created_at, updated_at) VALUES ('mp_open0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'open', 'usr_alice0000000', ${T}, ${T})`,
   `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, result_version_id, created_at, updated_at) VALUES ('mp_done0000000', 'pg_other0000000', 'pg_page00000000', 'v_o1o1o1o1o1o1', 'accepted', 'usr_alice0000000', 'usr_alice0000000', ${T}, 'v_v2v2v2v2v2v2', ${T}, ${T})`,
+  // D56: two threads on pg_page anchored on v1, a reply, an open suggestion and an accepted one.
+  `INSERT INTO comments (id, page_id, thread_id, parent_id, author_id, body, anchor, anchor_version_id, state, created_at) VALUES ('cm_root0000001', 'pg_page00000000', 'cm_root0000001', NULL, 'usr_olivia', 'why', '{"type":"text","quote":{"exact":"Q4"}}', 'v_v1v1v1v1v1v1', 'open', ${T})`,
+  `INSERT INTO comments (id, page_id, thread_id, parent_id, author_id, body, anchor, anchor_version_id, state, created_at) VALUES ('cm_root0000002', 'pg_page00000000', 'cm_root0000002', NULL, 'usr_olivia', '', '{"type":"text","quote":{"exact":"Q4"}}', 'v_v1v1v1v1v1v1', 'resolved', ${T})`,
+  // A third root without a suggestion, so each rejected insert below fails for its own reason only.
+  `INSERT INTO comments (id, page_id, thread_id, parent_id, author_id, body, anchor, anchor_version_id, state, created_at) VALUES ('cm_root0000003', 'pg_page00000000', 'cm_root0000003', NULL, 'usr_olivia', '', '{"type":"text","quote":{"exact":"Q4"}}', 'v_v1v1v1v1v1v1', 'open', ${T})`,
+  `INSERT INTO comments (id, page_id, thread_id, parent_id, author_id, body, created_at) VALUES ('cm_reply000001', 'pg_page00000000', 'cm_root0000001', 'cm_root0000001', 'usr_alice0000000', 'ok', ${T})`,
+  `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, created_at, updated_at) VALUES ('sg_open0000000', 'pg_page00000000', 'cm_root0000001', 'v_v1v1v1v1v1v1', 0, 2, 'Q1', 'open', 'usr_olivia', ${T}, ${T})`,
+  `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, decided_by, decided_at, result_version_id, created_at, updated_at) VALUES ('sg_done0000000', 'pg_page00000000', 'cm_root0000002', 'v_v1v1v1v1v1v1', 0, 2, 'Q1', 'accepted', 'usr_olivia', 'usr_alice0000000', ${T}, 'v_v2v2v2v2v2v2', ${T}, ${T})`,
+  // Allowed: withdrawn by deleting its root (replacement cleared), and accepted on a confirmed target.
+  `INSERT INTO comments (id, page_id, thread_id, parent_id, author_id, body, anchor, anchor_version_id, state, created_at) VALUES ('cm_root0000004', 'pg_page00000000', 'cm_root0000004', NULL, 'usr_olivia', '', '{"type":"text","quote":{"exact":"Q4"}}', 'v_v1v1v1v1v1v1', 'resolved', ${T})`,
+  `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, decided_by, decided_at, created_at, updated_at) VALUES ('sg_gone0000000', 'pg_page00000000', 'cm_root0000004', 'v_v1v1v1v1v1v1', 0, 2, NULL, 'withdrawn', 'usr_olivia', 'usr_alice0000000', ${T}, ${T}, ${T})`,
+  `INSERT INTO comments (id, page_id, thread_id, parent_id, author_id, body, anchor, anchor_version_id, state, created_at) VALUES ('cm_root0000005', 'pg_page00000000', 'cm_root0000005', NULL, 'usr_olivia', '', '{"type":"text","quote":{"exact":"Q4"}}', 'v_v1v1v1v1v1v1', 'resolved', ${T})`,
+  `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, decided_by, decided_at, result_version_id, target_version_id, target_start, target_end, target_text, created_at, updated_at) VALUES ('sg_moved000000', 'pg_page00000000', 'cm_root0000005', 'v_v1v1v1v1v1v1', 0, 2, 'Q1', 'accepted', 'usr_olivia', 'usr_alice0000000', ${T}, 'v_v2v2v2v2v2v2', 'v_v2v2v2v2v2v2', 3, 5, 'Q3', ${T}, ${T})`,
+  // The limits count characters, not bytes: 2,000 two-byte characters fit.
+  `UPDATE suggestions SET replacement = '${"é".repeat(2000)}' WHERE id = 'sg_open0000000'`,
   // An approved, unconsumed CLI login.
   `INSERT INTO cli_logins (poll_hash, code, requested_scopes, user_id, scopes, created_at, expires_at, approved_at) VALUES ('${"c".repeat(64)}', 'ABCD-EFGH', '["read","write"]', 'usr_alice0000000', '["read"]', ${T}, ${T + 600_000}, ${T})`,
 ];
@@ -102,6 +117,34 @@ const REJECTED: Record<string, string> = {
   "proposal from a page that isn't a fork (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, created_at, updated_at) VALUES ('mp_nofork000000', 'pg_page00000000', 'pg_other0000000', 'v_v1v1v1v1v1v1', 'open', 'usr_alice0000000', ${T}, ${T})`,
   // pg_other is a fork of pg_page, not of pg_third: a proposal goes to the fork's own source only.
   "proposal to a page that isn't the fork's source (D55)": `INSERT INTO merge_proposals (id, fork_page_id, target_page_id, head_version_id, state, proposed_by, closed_by, closed_at, created_at, updated_at) VALUES ('mp_elsewhere000', 'pg_other0000000', 'pg_third0000000', 'v_o1o1o1o1o1o1', 'rejected', 'usr_alice0000000', 'usr_alice0000000', ${T}, ${T}, ${T})`,
+  "a second suggestion on one thread (D56)": `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, created_at, updated_at) VALUES ('sg_again000000', 'pg_page00000000', 'cm_root0000001', 'v_v1v1v1v1v1v1', 0, 2, 'Q2', 'open', 'usr_olivia', ${T}, ${T})`,
+  // Replies have no anchor version, so the composite foreign key matches roots only.
+  "suggestion on a reply (D56)": `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, created_at, updated_at) VALUES ('sg_reply000000', 'pg_page00000000', 'cm_reply000001', 'v_v1v1v1v1v1v1', 0, 2, 'Q2', 'open', 'usr_olivia', ${T}, ${T})`,
+  "suggestion on a version its thread isn't anchored on (D56)": `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, created_at, updated_at) VALUES ('sg_otherv00000', 'pg_page00000000', 'cm_root0000003', 'v_v2v2v2v2v2v2', 0, 2, 'Q2', 'open', 'usr_olivia', ${T}, ${T})`,
+  "suggestion on a version of another page (D56)": `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, created_at, updated_at) VALUES ('sg_xpage000000', 'pg_page00000000', 'cm_root0000003', 'v_o1o1o1o1o1o1', 0, 2, 'Q2', 'open', 'usr_olivia', ${T}, ${T})`,
+  "suggestion on another page's thread (D56)": `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, created_at, updated_at) VALUES ('sg_xthread0000', 'pg_other0000000', 'cm_root0000003', 'v_o1o1o1o1o1o1', 0, 2, 'Q2', 'open', 'usr_olivia', ${T}, ${T})`,
+  "unknown suggestion state (D56)": `INSERT INTO suggestions (id, page_id, thread_id, version_id, source_start, source_end, replacement, state, created_by, decided_by, decided_at, created_at, updated_at) VALUES ('sg_state000000', 'pg_page00000000', 'cm_root0000003', 'v_v1v1v1v1v1v1', 0, 2, 'Q2', 'rejected', 'usr_olivia', 'usr_alice0000000', ${T}, ${T}, ${T})`,
+  "empty source span (D56)": `UPDATE suggestions SET source_end = source_start WHERE id = 'sg_open0000000'`,
+  "negative source span (D56)": `UPDATE suggestions SET source_start = -1 WHERE id = 'sg_open0000000'`,
+  "open suggestion with a decision time (D56)": `UPDATE suggestions SET decided_at = ${T}, decided_by = 'usr_alice0000000' WHERE id = 'sg_open0000000'`,
+  "open suggestion with a decision note (D56)": `UPDATE suggestions SET decision_note = 'no' WHERE id = 'sg_open0000000'`,
+  "decided suggestion without who decided (D56)": `UPDATE suggestions SET state = 'declined', decided_at = ${T}, decision_note = 'no' WHERE id = 'sg_open0000000'`,
+  "accepted suggestion without a result (D56)": `UPDATE suggestions SET state = 'accepted', decided_at = ${T}, decided_by = 'usr_alice0000000' WHERE id = 'sg_open0000000'`,
+  "declined suggestion with a result (D56)": `UPDATE suggestions SET state = 'declined', decision_note = 'no' WHERE id = 'sg_done0000000'`,
+  "suggestion result on another page (D56)": `UPDATE suggestions SET result_version_id = 'v_o1o1o1o1o1o1' WHERE id = 'sg_done0000000'`,
+  "suggestion updated before it was made (D56)": `UPDATE suggestions SET updated_at = ${T - 1} WHERE id = 'sg_open0000000'`,
+  "open suggestion without a replacement (D56)": `UPDATE suggestions SET replacement = NULL WHERE id = 'sg_open0000000'`,
+  "declined suggestion without a reason (D56)": `UPDATE suggestions SET state = 'declined', decided_at = ${T}, decided_by = 'usr_alice0000000' WHERE id = 'sg_open0000000'`,
+  "declined suggestion with a blank reason (D56)": `UPDATE suggestions SET state = 'declined', decided_at = ${T}, decided_by = 'usr_alice0000000', decision_note = '  ' WHERE id = 'sg_open0000000'`,
+  "declined suggestion with a reason of tabs and line feeds (D56)": `UPDATE suggestions SET state = 'declined', decided_at = ${T}, decided_by = 'usr_alice0000000', decision_note = ' \t\n\t' WHERE id = 'sg_open0000000'`,
+  "replacement over 2,000 characters (D56)": `UPDATE suggestions SET replacement = '${"x".repeat(2001)}' WHERE id = 'sg_open0000000'`,
+  "decision note over 500 characters (D56)": `UPDATE suggestions SET decision_note = '${"x".repeat(501)}' WHERE id = 'sg_done0000000'`,
+  "replaced target text without a confirmed target (D56)": `UPDATE suggestions SET target_text = 'Q3' WHERE id = 'sg_done0000000'`,
+  "confirmed target on an open suggestion (D56)": `UPDATE suggestions SET target_version_id = 'v_v2v2v2v2v2v2', target_start = 0, target_end = 2 WHERE id = 'sg_open0000000'`,
+  "confirmed target without its span (D56)": `UPDATE suggestions SET target_version_id = 'v_v2v2v2v2v2v2' WHERE id = 'sg_done0000000'`,
+  "confirmed target span without its version (D56)": `UPDATE suggestions SET target_start = 0, target_end = 2 WHERE id = 'sg_done0000000'`,
+  "empty confirmed target span (D56)": `UPDATE suggestions SET target_version_id = 'v_v2v2v2v2v2v2', target_start = 2, target_end = 2 WHERE id = 'sg_done0000000'`,
+  "confirmed target on another page's version (D56)": `UPDATE suggestions SET target_version_id = 'v_o1o1o1o1o1o1', target_start = 0, target_end = 2 WHERE id = 'sg_done0000000'`,
   "version number reused (I1)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_dupdupdupdup', 'pg_page00000000', 1, 'html', 'Q4', '${"a".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "version body not in blobs (I3)": `INSERT INTO versions (id, page_id, number, kind, title, body_sha256, body_size, author_id, created_at) VALUES ('v_noblobnoblob', 'pg_page00000000', 2, 'html', 'Q4', '${"b".repeat(64)}', 5, 'usr_alice0000000', ${T})`,
   "password page without hash (I4)": `INSERT INTO pages (id, space_id, slug, title, kind, owner_id, visibility, created_at, updated_at) VALUES ('pg_pw0000000000', 'sp_alice00000000', 'pw', 'Pw', 'html', 'usr_alice0000000', 'password', ${T}, ${T})`,
@@ -136,6 +179,10 @@ const FK_INDEXES: Record<string, [table: string, column: string]> = {
   page_forks_source_version: ["page_forks", "source_version_id"],
   merge_proposals_head: ["merge_proposals", "head_version_id"],
   merge_proposals_result: ["merge_proposals", "result_version_id"],
+  suggestions_thread: ["suggestions", "thread_id"],
+  suggestions_version: ["suggestions", "version_id"],
+  suggestions_result: ["suggestions", "result_version_id"],
+  suggestions_target: ["suggestions", "target_version_id"],
 };
 
 /** table → sorted "column" or "column NOT NULL" entries. */

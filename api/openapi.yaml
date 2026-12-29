@@ -66,6 +66,8 @@ tags:
     description: Handing a comment thread to the page author's agent (§11.5, §11.6, D21).
   - name: forks
     description: Forking a version of a page, and proposing a fork's version back to its source (§7.10, D55).
+  - name: suggestions
+    description: Suggested edits on a quoted span of one version, decided by the page's editors (§11.8, §12.12, D56).
 
 paths:
   # ───────────────────────────── system ─────────────────────────────
@@ -1138,8 +1140,9 @@ paths:
       summary: Delete a comment
       description: |
         The author, or anyone with `canManage` on the page (moderation). Soft delete: a deleted
-        root keeps its replies (§11.1). Deleting a deleted comment succeeds.
-        CLI `awiki comment --delete <cm_>`.
+        root keeps its replies (§11.1). Deleting a deleted comment succeeds. Deleting the root of
+        a thread with an open suggestion withdraws it in the same transaction, and its
+        replacement is no longer shown (D56). CLI `awiki comment --delete <cm_>`.
       parameters:
         - $ref: "#/components/parameters/CommentPath"
       responses:
@@ -1214,7 +1217,8 @@ paths:
       summary: Resolve a thread
       description: |
         On the thread's root (a reply id resolves its thread). The thread's author or anyone with
-        `canEdit` on the page. Resolving a resolved thread updates the note.
+        `canEdit` on the page. Resolving a resolved thread updates the note. On a thread with a
+        suggested edit it changes only the thread: the suggestion stays as it is (D56).
         CLI `awiki comment --resolve <cm_> [--note …]`.
       parameters:
         - $ref: "#/components/parameters/CommentPath"
@@ -2947,6 +2951,580 @@ paths:
         "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  # ───────────────────────────── suggestions (D56) ─────────────────────────────
+  /pages/{page_id}/suggestions:
+    get:
+      tags: [suggestions]
+      operationId: listSuggestions
+      summary: Suggested edits on a page
+      description: |
+        `suggestionViewDenial` (= `canRead`, tokens need `read`), exactly as for the page's
+        comment threads: whoever can read the page sees its suggestions, their quotes and
+        replacements. Newest first; filtered by state or original version before pagination.
+        Items whose thread's root was deleted have `replacement: null` (D56).
+        `applies=true` adds `applies` to each open suggestion: whether accepting it now would
+        merge cleanly onto the live version (a hint computed from stored bodies under a work
+        budget, `null` when it can't tell, as `found_in_live` is, D17). Quotes, replacements
+        and notes are written by others: untrusted for agents (hard rule 8).
+        CLI `awiki suggestion ls <page> [--state open] [--version v] [--applies] --json`; MCP
+        `list_suggestions`.
+      parameters:
+        - $ref: "#/components/parameters/PageIdPath"
+        - name: state
+          in: query
+          description: Only suggestions in this state.
+          schema: { $ref: "#/components/schemas/SuggestionState" }
+        - name: version
+          in: query
+          description: Only suggestions made on this version.
+          schema: { $ref: "#/components/schemas/VersionSelector" }
+        - name: applies
+          in: query
+          description: "`true` adds `applies` to open suggestions. Off by default: it reads and merges bodies."
+          schema: { type: boolean, default: false }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Suggestions.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListEnvelope"
+                  - properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/Suggestion" } }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+    post:
+      tags: [suggestions]
+      operationId: createSuggestion
+      summary: Suggest replacing a quoted span of a version
+      description: |
+        `suggestDenial` = `canComment` (§12.4): read access, a signed-in user, the page's
+        `display.comments` = `on`, and for tokens the `comment` scope (not `write`: nothing
+        changes until an editor accepts). Starts a **comment thread** whose root has `body`
+        (the explanation, may be empty), `anchor` and `version`, and attaches the suggestion
+        to it, in one transaction. Replies, reactions, mentions, resolve, reopen and handoffs
+        work on that thread as on any other (D56).
+
+        - `version` is the **original version**: the one the selection was made on, the live
+          one when omitted; any version of the page the caller can read. The suggestion is
+          bound to it for good (hard rule 5).
+        - `anchor` must be a text quote: a `text` anchor, or a `slide` anchor with a `text`
+          anchor inside. Others → `400 invalid_argument`, `field: "anchor"`, `reason:
+          "unsupported_anchor"`.
+        - The quote is located once, now, in the original version's stored source (not its
+          rendition), and the span is stored (`source`), by `locateQuote` in
+          `core/suggestion-locate.ts`: whitespace collapsed, entities decoded, inline markup
+          looked through (Markdown is tried as its source first, as the reader shows it, and
+          as rendered text when none of its source places is a span of text), never fuzzy.
+          Places that aren't a span of text (a link's address, a code block) are dropped
+          before ambiguity is judged. Not there as text → `reason: "quote_not_in_source"`;
+          more than once and the prefix and suffix don't tell which → `"quote_ambiguous"`;
+          found only where the span would cross a block, take in an image, a line break, a
+          comment or raw HTML, or cut an inline element → `"quote_crosses_markup"`
+          (`SUGGESTION_ANCHOR_REFUSALS` in `core/suggestions.ts`). For slides only the
+          anchor's slide is searched. The rules are D56's; `core` is their shared reference
+          implementation.
+        - A page of a kind whose source can't be edited this way (`app`) → `400`, `reason:
+          "unsupported_kind"`.
+        - `replacement` is the text to put there: inline Markdown on `md` pages, without raw
+          HTML (`"html_in_replacement"`: a `<` before a letter, `/`, `!` or `?`); plain text on
+          `html` and `slides` pages (escaped when applied). Either way it never adds markup to
+          the page. No line breaks (`"multiline_replacement"`); equal to the quote →
+          `"no_changes"`.
+        - Put at its span, the replacement may change only what is inside it: outside the
+          span the page's text, its blocks, inline elements and atoms must read the same
+          (`appliedRefusal` in `core/suggestion-apply.ts`). A `<` that makes a tag with the
+          letters next to it, an unpaired `**` or backtick that pairs with markup outside,
+          `](url)` that ends a link early, or `p;` after `&am` →
+          `"replacement_changes_markup"`.
+        - The page's other open suggestions don't block this one, even on the same text.
+        - Emits `comment.created` (the root) and `suggestion.created`.
+        - **Retry safety**: with an `Idempotency-Key` a retry replays; without one it suggests
+          again, as a second comment would be posted.
+
+        In the reader the selection comes from the page's frame as data and the suggestion is
+        written and sent from the shell, never by a bridge message (D11).
+        CLI `awiki suggestion create <page>[@version] --quote <text> [--prefix …] [--suffix …]
+        [--slide N] --replace <text> [--body …] --json`; MCP `suggest_edit`.
+      parameters:
+        - $ref: "#/components/parameters/PageIdPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSuggestionRequest" }
+      responses:
+        "201":
+          description: The open suggestion, with its thread.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateSuggestionResult" }
+        "400":
+          description: |
+            `invalid_argument`: an anchor that isn't a text quote, a quote that doesn't map to
+            one span of text in the original version's source, a replacement with a line break,
+            raw HTML (Markdown), equal to the quote or changing markup outside its span, or a
+            page kind that can't be suggested on.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                quote_ambiguous:
+                  value:
+                    error:
+                      code: invalid_argument
+                      message: 'The quote "18%" is in v3 of pg_7f3k2m9qx0ab 4 times.'
+                      hint: Select more text around it, or comment instead.
+                      next:
+                        - "awiki suggestion create pg_7f3k2m9qx0ab@3 --quote <longer text> --replace <text>"
+                        - "awiki comment pg_7f3k2m9qx0ab --quote <text> --body <text>"
+                      details: { field: anchor, reason: quote_ambiguous }
+                      request_id: req_dddddddddddd
+                      retryable: false
+                unsupported_anchor:
+                  value:
+                    error:
+                      code: invalid_argument
+                      message: Suggestions replace quoted text; this anchor is an element.
+                      hint: Select the text to change, or comment on the element instead.
+                      next: ["awiki comment pg_7f3k2m9qx0ab --element <css> --body <text>"]
+                      details: { field: anchor, reason: unsupported_anchor }
+                      request_id: req_dddddddddddd
+                      retryable: false
+                replacement_changes_markup:
+                  value:
+                    error:
+                      code: invalid_argument
+                      message: "Put at the quote, the replacement would end the link it is in and start another."
+                      hint: Suggest text without unpaired `](`, `**` or backticks, or select the whole link.
+                      next:
+                        - "awiki suggestion create pg_7f3k2m9qx0ab@3 --quote <text> --replace <text>"
+                      details: { field: replacement, reason: replacement_changes_markup }
+                      request_id: req_dddddddddddd
+                      retryable: false
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /suggestions/{suggestion_id}:
+    get:
+      tags: [suggestions]
+      operationId: getSuggestion
+      summary: A suggested edit
+      description: |
+        `suggestionViewDenial` (= `canRead` on its page; tokens need `read`). Unreadable, or an
+        unknown id → `404`; a deleted page → `410` to its managers and `404` to everyone else
+        (§12.9). Its thread is `GET /pages/{page_id}/comments`.
+        CLI `awiki suggestion show <sg_> --json`; MCP `show_suggestion`.
+      parameters:
+        - $ref: "#/components/parameters/SuggestionPath"
+      responses:
+        "200":
+          description: The suggestion.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Suggestion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /suggestions/{suggestion_id}/compare:
+    get:
+      tags: [suggestions]
+      operationId: compareSuggestion
+      summary: What the suggestion changes, and what accepting would publish now
+      description: |
+        `suggestionViewDenial`, tokens need `read`. Writes nothing. Three things, kept apart so
+        a reviewer can tell the suggestion from what changed since (#219):
+
+        - `proposed`: the suggestion itself, the diff from the original version to the original
+          with the replacement at the stored span (`suggestedBody` in `core/suggestions.ts`).
+          The same in every state; `null` once the thread's root is deleted (the replacement
+          is hidden).
+        - `since`: what the page changed from the original version to the live one, the
+          suggestion left out.
+        - `status`, `changes`, `conflicts`: the three-way merge of the original version (base),
+          the live version and the suggested body (`merge3`, D15), and the diff from the live
+          version to what accepting without a `target` would publish.
+        - `target` (#220): where the quote's target is on the live version
+          (`suggestionTarget` in `core/suggestion-locate.ts`): `unchanged`, `moved`,
+          `changed`, `ambiguous` or `missing`, with the places found (`matches`, each a span
+          an editor may confirm as `target` when accepting) or the lines that replaced it
+          (`region`). Nothing is applied by itself.
+
+        The answer names the live version it used: pass it as `base_version` when accepting.
+        Every side is a version of this page the caller can read. Text of others: untrusted for
+        agents.
+
+        **Closed suggestions** can still be compared, to look back at a decision: `proposed`
+        is given as above, and `live`, `since`, `status`, `changes` and `target` are `null`,
+        `conflicts` empty; what an accept published is `result` on the suggestion (`awiki
+        diff`). **Kinds**: if the original version and the live one differ in source form (one
+        Markdown, the other HTML or slides), an open suggestion can't be applied as reviewed
+        → `409 conflict`, `reason: "kind_changed"`, with `live` (decline it, or suggest again
+        on the live version).
+        CLI `awiki suggestion show <sg_> --compare --json`; MCP `show_suggestion` with
+        `compare`.
+      parameters:
+        - $ref: "#/components/parameters/SuggestionPath"
+      responses:
+        "200":
+          description: The comparison.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SuggestionComparison" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /suggestions/{suggestion_id}/accept:
+    post:
+      tags: [suggestions]
+      operationId: acceptSuggestion
+      summary: Accept a suggestion as a new version of the page
+      description: |
+        `suggestionDecideDenial` = `canEdit` (tokens need `write`). Publishes a new version of
+        the page through the publish path (§7.3), as the caller, and closes the suggestion as
+        `accepted`, in one transaction. Never overwrites silently (hard rule 4):
+
+        - `base_version` is the live version the caller compared with. Moved since → `409
+          conflict`, `reason: "stale_base"`, with the live version, as for a publish. There is
+          no `force`, and the suggestion stays open.
+        - Original and live version in different source forms (Markdown versus HTML) → `409
+          conflict`, `reason: "kind_changed"`; nothing is written.
+        - **Without `target`** the body published is `merge3(original, live, suggested)`:
+          `fast_forward` (live is still the original version) and `clean` publish when the
+          target is `unchanged` (its lines untouched and still text on the live version; the
+          merged body is then the live body with the replacement at that span); `conflict`
+          (the live version changed the same lines; the merge is by line, so an edit elsewhere
+          in a one-line paragraph conflicts too), or a clean merge whose target isn't
+          `unchanged` (code or a comment opened above it) → `409 conflict`, `reason:
+          "merge_conflict"`, with `suggestion` (and its `target` status), `conflicts` (a
+          count, never text) and `live`, and nothing is written. `next` is to compare again
+          and accept with a confirmed `target`, or decline.
+        - **With `target`** (#220): the editor confirms where the replacement goes on the live
+          version, a `{ source }` span from `compare`'s `target.matches`, or an `{ anchor }`
+          quote located on `base_version` by the same locator. It must be a span
+          `spanRefusal` accepts (one block, text, no cut element) → otherwise `400
+          invalid_argument`, `field: "target"`, with the locator's reason. **Its text must be
+          the quote** (normalized as quotes are: whitespace collapsed; for Markdown its source
+          or its rendered text), so only the approved words change (#218). Other text is
+          allowed only where the quote is gone from the live version: `target.status`
+          `changed` with a `region` (the span inside that region) or `missing`; the live text
+          it replaces is then recorded as `target.replaced_text` and shown with the decision.
+          Otherwise → `400`, `field: "target"`, `reason: "target_text_differs"` (`confirmTarget`
+          in `core/suggestion-apply.ts`). The body published is the live body with the
+          replacement at that span (`suggestedBody` on the live version); no merge. Recorded
+          on the suggestion as `target`.
+        - Either way the replacement, where it goes on the live version, may change nothing
+          outside its span (`appliedRefusal`, as on create; the live text around it may have
+          changed) → `409 conflict`, `reason: "replacement_changes_markup"`, nothing written;
+          `next` is another target, or decline.
+        - `unchanged` (the live version already reads as suggested, or the target already
+          holds the replacement): `200`, no version is created, the suggestion is `accepted`
+          with `result` = the live version.
+        - The kind and title are the live version's; assets as for any publish (D44).
+        - The thread is resolved by the caller in the same transaction (note: `decision_note`,
+          or "Accepted in vN"), unless `keep_open` or it is already resolved.
+        - Not open → `409 conflict`, `reason: "suggestion_state"`, with `suggestion.state` (and
+          `result` when accepted): a declined or withdrawn (revoked) suggestion is never
+          applied. Whether its author can still read the page is not checked: what they
+          disclosed stays an open suggestion for the editors (D56).
+        - **Retry safety**: with the same `Idempotency-Key` a retry replays the answer. Without
+          one, a retry after success finds the suggestion `accepted` (`409 suggestion_state`
+          with `result`), never a second version. Concurrent accepts: one wins the state
+          compare-and-set and the live-number CAS (§7.3); the others get `suggestion_state` or
+          `stale_base`.
+        - **Provenance** of the new version: the caller as `actor` (and author), `token`,
+          `via`, the client fields the request sends, `base` = `base_version`, `forced: false`,
+          and `suggestion` = this suggestion's id. History readers see the author and time as
+          for every version (§12.4); the suggestion itself names its author to everyone who can
+          read the page.
+        - Emits `page.published`, `suggestion.updated` (`accepted`) and, when it resolves the
+          thread, `thread.resolved`. Nobody is given access to anything.
+
+        In the reader this is a click in the shell (D11), with `base_version` the live version
+        the comparison showed and, for a moved or changed target, the place the editor picked
+        on it. CLI `awiki suggestion accept <sg_> --base <v_|N> [--target <start>:<end> |
+        --target-quote <text> [--target-prefix …] [--target-suffix …]] [--version-note …]
+        [--decision-note …] [--keep-open] --json`; MCP `accept_suggestion`. The reader and
+        the CLI show the target's `replaced_text` before confirming, and say when the quote
+        covers a whole link or other element, whose markup the replacement then drops.
+      parameters:
+        - $ref: "#/components/parameters/SuggestionPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AcceptSuggestionRequest" }
+      responses:
+        "200":
+          description: Unchanged; accepted with the live version as its result.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AcceptSuggestionResult" }
+        "201":
+          description: Accepted; a new version of the page.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AcceptSuggestionResult" }
+        "400":
+          description: |
+            `invalid_argument`: a bad field, or a `target` that isn't one span of text on
+            `base_version` (`field: "target"`, with the locator's `reason`), or whose text isn't
+            the quote while the quote is still there (`"target_text_differs"`).
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                target_ambiguous:
+                  value:
+                    error:
+                      code: invalid_argument
+                      message: 'The target "18%" is in v5 of pg_7f3k2m9qx0ab 2 times.'
+                      hint: Pass one of the places compare found, as --target <start>:<end>.
+                      next: ["awiki suggestion show sg_4k8m2q6w9e3r --compare"]
+                      details: { field: target, reason: quote_ambiguous }
+                      request_id: req_dddddddddddd
+                      retryable: false
+                target_text_differs:
+                  value:
+                    error:
+                      code: invalid_argument
+                      message: 'The target reads "the new cache", not the quote "18%", and "18%" is still on v5.'
+                      hint: Confirm one of the places compare found; other words can be a target only once the quote is gone.
+                      next: ["awiki suggestion show sg_4k8m2q6w9e3r --compare"]
+                      details: { field: target, reason: target_text_differs }
+                      request_id: req_dddddddddddd
+                      retryable: false
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`conflict`: `stale_base`, `kind_changed`, `merge_conflict`, `replacement_changes_markup` or `suggestion_state`."
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                stale_base:
+                  value:
+                    error:
+                      code: conflict
+                      message: "pg_7f3k2m9qx0ab changed since v4: the live version is v5."
+                      hint: Compare the suggestion with the live version again, then accept.
+                      next: ["awiki suggestion show sg_4k8m2q6w9e3r --compare"]
+                      details:
+                        reason: stale_base
+                        base: { id: v_aaaaaaaaaaaa, number: 4 }
+                        live:
+                          {
+                            id: v_bbbbbbbbbbbb,
+                            number: 5,
+                            author: usr_cccccccccccc,
+                            created_at: 1766140000000,
+                          }
+                      request_id: req_dddddddddddd
+                      retryable: false
+                merge_conflict:
+                  value:
+                    error:
+                      code: conflict
+                      message: "sg_4k8m2q6w9e3r was made on v3; v5 changed the same lines."
+                      hint: >-
+                        The quote is still on v5 once, in an edited paragraph (target: changed).
+                        Compare, check the place it found, and accept with that target; or
+                        decline.
+                      next:
+                        - "awiki suggestion show sg_4k8m2q6w9e3r --compare"
+                        - "awiki suggestion accept sg_4k8m2q6w9e3r --base 5 --target <start>:<end>"
+                        - "awiki suggestion decline sg_4k8m2q6w9e3r --decision-note <text>"
+                      details:
+                        reason: merge_conflict
+                        suggestion: { id: sg_4k8m2q6w9e3r, state: open, target: changed }
+                        conflicts: 1
+                        live: { id: v_bbbbbbbbbbbb, number: 5 }
+                      request_id: req_dddddddddddd
+                      retryable: false
+                kind_changed:
+                  value:
+                    error:
+                      code: conflict
+                      message: "sg_4k8m2q6w9e3r was made on Markdown v3; v5 is HTML."
+                      hint: The replacement can't be applied as it was reviewed. Decline it, or ask for a new suggestion on v5.
+                      next:
+                        - "awiki suggestion decline sg_4k8m2q6w9e3r --decision-note <text>"
+                        - "awiki comment pg_7f3k2m9qx0ab --parent cm_eeeeeeeeeeee --body <text>"
+                      details:
+                        reason: kind_changed
+                        suggestion: { id: sg_4k8m2q6w9e3r, state: open }
+                        live: { id: v_bbbbbbbbbbbb, number: 5 }
+                      request_id: req_dddddddddddd
+                      retryable: false
+                replacement_changes_markup:
+                  value:
+                    error:
+                      code: conflict
+                      message: "On v5 a `*` opened before the target, so the replacement's `*` would close it."
+                      hint: The replacement would change text outside its target on v5. Confirm another target, or decline.
+                      next:
+                        - "awiki suggestion show sg_4k8m2q6w9e3r --compare"
+                        - "awiki suggestion decline sg_4k8m2q6w9e3r --decision-note <text>"
+                      details:
+                        reason: replacement_changes_markup
+                        suggestion: { id: sg_4k8m2q6w9e3r, state: open }
+                        live: { id: v_bbbbbbbbbbbb, number: 5 }
+                      request_id: req_dddddddddddd
+                      retryable: false
+                suggestion_state:
+                  value:
+                    error:
+                      code: conflict
+                      message: "sg_4k8m2q6w9e3r was already accepted, in v5."
+                      hint: Nothing to do; the page has the change.
+                      next: ["awiki suggestion show sg_4k8m2q6w9e3r"]
+                      details:
+                        reason: suggestion_state
+                        suggestion:
+                          id: sg_4k8m2q6w9e3r
+                          state: accepted
+                          result: { id: v_bbbbbbbbbbbb, number: 5 }
+                      request_id: req_dddddddddddd
+                      retryable: false
+        "410": { $ref: "#/components/responses/Gone" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /suggestions/{suggestion_id}/decline:
+    post:
+      tags: [suggestions]
+      operationId: declineSuggestion
+      summary: Decline a suggestion
+      description: |
+        `suggestionDecideDenial` = `canEdit` (tokens need `write`). Closes it as `declined`
+        **with a reason** (`decision_note`, required, not blank: `400 invalid_argument`,
+        `field: "decision_note"`, `reason: "required"` otherwise), shown to the suggester and
+        in the thread, and resolves the thread (note: the reason) unless `keep_open` or
+        already resolved. Changes no version. Not open → `409 conflict`, `reason:
+        "suggestion_state"`. Retry: an `Idempotency-Key` replays; without one a retry finds
+        `suggestion_state` (`declined`). Emits `suggestion.updated` (`declined`) and, when it
+        resolves the thread, `thread.resolved`. A declined suggestion can never be accepted.
+        CLI `awiki suggestion decline <sg_> --decision-note <text> [--keep-open] --json`; MCP
+        `decline_suggestion`.
+      parameters:
+        - $ref: "#/components/parameters/SuggestionPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeclineSuggestionRequest" }
+      responses:
+        "200":
+          description: The suggestion, declined.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Suggestion" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /suggestions/{suggestion_id}/withdraw:
+    post:
+      tags: [suggestions]
+      operationId: withdrawSuggestion
+      summary: Withdraw my suggestion
+      description: |
+        `suggestionWithdrawDenial`: its author, while they can read the page (tokens need
+        `comment`), whatever the page's `display.comments`. Others who can read it → `403
+        forbidden`, `need: "author"`. Closes it as `withdrawn` and resolves the thread unless
+        `keep_open` or already resolved. Not open → `409 conflict`, `reason:
+        "suggestion_state"`. Deleting the thread's root (its author, or a manager of the page)
+        withdraws an open suggestion the same way, in the delete's transaction, with
+        `decided_by` the person who deleted it, and in that same transaction its
+        `replacement` is cleared in storage (`null` from then on, in every state). Withdrawn
+        is what #218 calls *revoked*: it can never be accepted (`409 suggestion_state`). The
+        author losing access to the page does **not** revoke it (D56). Emits
+        `suggestion.updated` (`withdrawn`).
+        CLI `awiki suggestion withdraw <sg_> [--decision-note …] [--keep-open] --json`; MCP
+        `withdraw_suggestion`.
+      parameters:
+        - $ref: "#/components/parameters/SuggestionPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                decision_note: { $ref: "#/components/schemas/SuggestionDecisionNote" }
+                keep_open:
+                  type: boolean
+                  default: false
+                  description: Leave the thread open.
+      responses:
+        "200":
+          description: The suggestion, withdrawn.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Suggestion" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   # ───────────────────────────── Webhooks (D53) ─────────────────────────────
   /webhooks:
     get:
@@ -4428,6 +5006,11 @@ components:
       in: path
       required: true
       schema: { $ref: "#/components/schemas/MergeProposalId" }
+    SuggestionPath:
+      name: suggestion_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/SuggestionId" }
     ReactionPath:
       name: name
       in: path
@@ -4559,7 +5142,7 @@ components:
                   request_id: req_dddddddddddd
                   retryable: false
     Conflict:
-      description: "`conflict`: stale base or head, slug taken or aliased, still referenced, owned by another session, a merge that doesn't apply cleanly, a proposal in the wrong state."
+      description: "`conflict`: stale base or head, slug taken or aliased, still referenced, owned by another session, a merge that doesn't apply cleanly, a proposal or suggestion in the wrong state, a suggestion whose page changed between Markdown and HTML."
       headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     PayloadTooLarge:
@@ -4689,8 +5272,24 @@ components:
                 proposal_state,
                 stale_head,
                 merge_conflict,
+                suggestion_state,
+                kind_changed,
+                replacement_changes_markup,
               ],
           }
+        suggestion:
+          type: object
+          description: "`suggestion_state`, `kind_changed`, `replacement_changes_markup`, and `merge_conflict` on accepting a suggestion: the suggestion and its state (D56)."
+          required: [id, state]
+          properties:
+            id: { $ref: "#/components/schemas/SuggestionId" }
+            state: { $ref: "#/components/schemas/SuggestionState" }
+            target:
+              $ref: "#/components/schemas/SuggestionTargetStatus"
+              description: "`merge_conflict`: where the quote's target is on the live version, so the caller knows whether a confirmed target is there to pick (#220)."
+            result:
+              $ref: "#/components/schemas/VersionRef"
+              description: "`suggestion_state` on an accepted suggestion: the version accepting made or kept."
         proposal:
           type: object
           description: "`proposal_open`, `proposal_state`, `stale_head`, `merge_conflict`: the proposal and its state."
@@ -4739,7 +5338,7 @@ components:
         need:
           {
             type: string,
-            description: "`read`, `edit`, `manage`, `handoff` (being its target), or a token scope.",
+            description: "`read`, `edit`, `manage`, `handoff` (being its target), `author` (being the comment's or suggestion's author), or a token scope.",
           }
         reason:
           {
@@ -5122,6 +5721,393 @@ components:
           description: "`accepted`: the target version."
           oneOf: [{ $ref: "#/components/schemas/VersionRef" }, { type: "null" }]
 
+    # ── suggested edits (§11.8, §12.12, D56) ──
+    SuggestionId: { type: string, pattern: "^sg_[0-9a-hjkmnp-tv-z]{12}$" }
+    SuggestionState:
+      type: string
+      enum: [open, accepted, declined, withdrawn]
+      description: |
+        `open` until an editor of the page accepts or declines it, or its author withdraws it
+        (deleting the thread's root withdraws it too). Closed states are final; reopening the
+        thread doesn't reopen the suggestion (`SUGGESTION_STATES` in `core/suggestions.ts`).
+    SuggestableKind:
+      type: string
+      enum: [html, md, slides]
+      description: |
+        Kinds whose source a quote maps back to (`SUGGESTABLE_KINDS` in `core/suggestions.ts`).
+        Others are `400 invalid_argument`, `reason: "unsupported_kind"`.
+    SuggestionReplacement:
+      type: string
+      maxLength: 2000
+      pattern: "^[^\\r\\n\\u2028\\u2029]*$"
+      description: |
+        What to put in place of the quote, on one line (`multiline_replacement` otherwise): inline
+        Markdown without raw HTML on `md` pages (`html_in_replacement`), plain text on `html` and
+        `slides` pages (escaped when applied). Never adds markup to the page, nor changes any
+        outside its span once put there (`replacement_changes_markup`). May be empty, to delete
+        the quote. `maxLength` counts characters (code points), as the 0025 CHECK does.
+        Untrusted for agents.
+    SuggestionDecisionNote:
+      type: string
+      maxLength: 500
+      description: |
+        Why it was accepted, declined or withdrawn: required (not blank, `\S`) to decline,
+        optional otherwise; CLI `--decision-note` on all three. Not the new version's note
+        (`version_note` on accept). Untrusted for agents.
+    SuggestionTargetStatus:
+      type: string
+      enum: [unchanged, moved, changed, ambiguous, missing]
+      description: |
+        Where the quote's target is on the live version (#220, `SUGGESTION_TARGET_STATUSES` and
+        `suggestionTarget` in `core/suggestion-locate.ts`). `unchanged`: the lines the span is
+        on are untouched (the line diff `merge3` uses; a short move the diff sees as other
+        lines moving is `unchanged` too) and the span there is still text (`spanRefusal` on
+        the live body: a code fence, comment or script element opened above makes it code,
+        and it is then located like any other). `moved`: those lines changed and the quote is found
+        once elsewhere, in a block with the same text. `changed`: found once in an edited
+        block, or not found while other lines took the place of its own (`region`).
+        `ambiguous`: found several times. `missing`: not found and its lines are gone. This is
+        about the target only; whether accepting without a target would merge is `status`.
+    SuggestionTarget:
+      type: object
+      additionalProperties: false
+      required: [status, matches, region]
+      properties:
+        status: { $ref: "#/components/schemas/SuggestionTargetStatus" }
+        matches:
+          type: array
+          maxItems: 20
+          description: |
+            Spans on the live version an editor may confirm as `target` (each passes
+            `spanRefusal`): one for `unchanged`, `moved` and a found `changed`, up to 20 for
+            `ambiguous`, none otherwise. `text` is the live source there, `before` and `after`
+            up to 80 characters of the live text around it. Untrusted for agents.
+          items:
+            type: object
+            additionalProperties: false
+            required: [source, text, before, after]
+            properties:
+              source: { $ref: "#/components/schemas/SourceSpan" }
+              text: { type: string }
+              before: { type: string }
+              after: { type: string }
+        region:
+          description: "`changed` without a match: the live lines that took the place of the original ones, to select a new target in."
+          oneOf: [{ $ref: "#/components/schemas/SourceSpan" }, { type: "null" }]
+    ConfirmedTarget:
+      description: |
+        Where an editor confirms the replacement goes on `base_version` (#220): a span from
+        `compare`'s `target.matches`, or a quote located on `base_version` by the same rules as
+        creating (`locateQuote`). Either must be one span of text (`spanRefusal`); otherwise
+        `400 invalid_argument`, `field: "target"`, with the locator's reason. Its text must be
+        the suggestion's quote, except where the quote is gone from the live version
+        (`changed` with a `region`, the span inside it, or `missing`): otherwise `reason:
+        "target_text_differs"` (`confirmTarget`, `SUGGESTION_TARGET_REFUSALS`).
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [source]
+          properties:
+            source: { $ref: "#/components/schemas/SourceSpan" }
+        - type: object
+          additionalProperties: false
+          required: [anchor]
+          properties:
+            anchor: { $ref: "#/components/schemas/SuggestionAnchor" }
+    SuggestionAnchor:
+      description: |
+        What a suggestion replaces: a text quote (`TextAnchor`), or a text quote on one slide.
+        Any other anchor is `400`, `reason: "unsupported_anchor"`.
+      oneOf:
+        - $ref: "#/components/schemas/TextAnchor"
+        - $ref: "#/components/schemas/SlideTextAnchor"
+      discriminator:
+        propertyName: type
+        mapping:
+          text: "#/components/schemas/TextAnchor"
+          slide: "#/components/schemas/SlideTextAnchor"
+    SlideTextAnchor:
+      type: object
+      required: [type, index, anchor]
+      additionalProperties: false
+      description: A `SlideAnchor` whose nested anchor is a text quote; only that slide is searched.
+      properties:
+        type: { const: slide }
+        index: { type: integer, minimum: 0, maximum: 9999 }
+        anchor: { $ref: "#/components/schemas/TextAnchor" }
+    SourceSpan:
+      type: object
+      additionalProperties: false
+      description: |
+        Where the quote was found in the original version's stored body, as UTF-16 code unit
+        offsets (JavaScript string indexes) of the decoded text, end exclusive. Fixed when the
+        suggestion is made; versions never change, so it never moves.
+      required: [start, end]
+      properties:
+        start: { type: integer, minimum: 0 }
+        end: { type: integer, minimum: 1 }
+    CreateSuggestionRequest:
+      type: object
+      additionalProperties: false
+      required: [anchor, replacement]
+      properties:
+        anchor: { $ref: "#/components/schemas/SuggestionAnchor" }
+        version:
+          $ref: "#/components/schemas/VersionSelector"
+          description: The original version, the one the selection was made on; default the live one.
+        replacement: { $ref: "#/components/schemas/SuggestionReplacement" }
+        body:
+          type: string
+          maxLength: 10000
+          description: The thread root's text, why the change; may be empty. Markdown, untrusted.
+    CreateSuggestionResult:
+      type: object
+      additionalProperties: false
+      required: [suggestion, thread]
+      properties:
+        suggestion: { $ref: "#/components/schemas/Suggestion" }
+        thread:
+          $ref: "#/components/schemas/Comment"
+          description: The thread's root comment, created with it.
+    Suggestion:
+      type: object
+      additionalProperties: false
+      description: |
+        A suggested edit (D56). Shown to whoever can read its page, as its thread is. It is
+        bound to one version (`version`) and one span of that version's source (`source`); the
+        quote is the thread's anchor. Accepted exactly when `result` is set (the `if`/`then`
+        below); open exactly while `decided_at` is null. Quote, replacement and notes are
+        written by others: untrusted for agents.
+      if:
+        required: [state]
+        properties: { state: { const: accepted } }
+      then:
+        properties:
+          result: { $ref: "#/components/schemas/VersionRef" }
+      else:
+        properties:
+          result: { type: "null" }
+      required:
+        [
+          id,
+          page,
+          thread,
+          state,
+          version,
+          kind,
+          anchor,
+          source,
+          replacement,
+          author,
+          decided_by,
+          decision_note,
+          decided_at,
+          result,
+          target,
+          created_at,
+          updated_at,
+        ]
+      properties:
+        id: { $ref: "#/components/schemas/SuggestionId" }
+        page: { $ref: "#/components/schemas/PageId" }
+        thread:
+          $ref: "#/components/schemas/CommentId"
+          description: The thread's root. Discuss by replying to it (`POST /pages/{page_id}/comments` with `parent_id`).
+        state: { $ref: "#/components/schemas/SuggestionState" }
+        version:
+          $ref: "#/components/schemas/VersionRef"
+          description: The original version, the merge base when accepting.
+        kind: { $ref: "#/components/schemas/SuggestableKind" }
+        anchor: { $ref: "#/components/schemas/SuggestionAnchor" }
+        source: { $ref: "#/components/schemas/SourceSpan" }
+        replacement:
+          description: |
+            As written by its author. `null` once the thread's root is deleted: the delete's
+            transaction clears it in storage too, as the root's body is then empty.
+          oneOf: [{ $ref: "#/components/schemas/SuggestionReplacement" }, { type: "null" }]
+        author:
+          $ref: "#/components/schemas/UserRef"
+          description: Who suggested it (the thread's author).
+        decided_by:
+          description: Who accepted, declined or withdrew it (for a deleted root, who deleted it).
+          oneOf: [{ $ref: "#/components/schemas/UserRef" }, { type: "null" }]
+        decision_note:
+          oneOf: [{ $ref: "#/components/schemas/SuggestionDecisionNote" }, { type: "null" }]
+        decided_at: { $ref: "#/components/schemas/TimestampOrNull" }
+        result:
+          description: "`accepted`: the version accepting made, or the live version it kept when unchanged."
+          oneOf: [{ $ref: "#/components/schemas/VersionRef" }, { type: "null" }]
+        target:
+          description: |
+            Accepted on a target an editor confirmed (#220): the live version it was on (the
+            result's base) and the span there. `null` otherwise, and always while open.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [version, source, replaced_text]
+              properties:
+                version: { $ref: "#/components/schemas/VersionRef" }
+                source: { $ref: "#/components/schemas/SourceSpan" }
+                replaced_text:
+                  type: [string, "null"]
+                  description: |
+                    The live source the replacement took the place of, when it wasn't the quote:
+                    allowed only once the quote was gone from the live version (`changed` with a
+                    `region`, or `missing`), and shown with the decision so a reviewer sees which
+                    words changed (#218). `null` when the target's text was the quote. Untrusted
+                    for agents.
+            - { type: "null" }
+        applies:
+          type: [boolean, "null"]
+          description: |
+            Only with `?applies=true`, on open suggestions: whether accepting now would merge
+            cleanly onto the live version. A hint; `null` when the server can't tell (over its
+            work budget). `compare` has the last word.
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+    SuggestionComparison:
+      type: object
+      additionalProperties: false
+      description: |
+        What a suggestion changes (`proposed`), what the page changed since (`since`), what
+        accepting without a target would publish (`status`, `changes`, `conflicts`) and where
+        its target is now (`target`). Open: everything. Closed: only `proposed`, the rest
+        `null` (`conflicts` empty), as the `if`/`then` below says.
+      required:
+        [suggestion, state, original, live, proposed, since, status, changes, conflicts, target]
+      if:
+        required: [state]
+        properties: { state: { const: open } }
+      then:
+        properties:
+          live: { $ref: "#/components/schemas/VersionRef" }
+          since: { type: string }
+          status: { type: string }
+          target: { $ref: "#/components/schemas/SuggestionTarget" }
+      else:
+        properties:
+          live: { type: "null" }
+          since: { type: "null" }
+          status: { type: "null" }
+          changes: { type: "null" }
+          target: { type: "null" }
+          conflicts: { maxItems: 0 }
+      properties:
+        suggestion: { $ref: "#/components/schemas/SuggestionId" }
+        state: { $ref: "#/components/schemas/SuggestionState" }
+        original:
+          $ref: "#/components/schemas/VersionRef"
+          description: The original version, the merge base.
+        live:
+          description: The live version this comparison used; pass it as `base_version` to accept.
+          oneOf: [{ $ref: "#/components/schemas/VersionRef" }, { type: "null" }]
+        proposed:
+          type: [string, "null"]
+          description: |
+            The suggestion alone: unified diff from the original version to the original with
+            the replacement at the stored span, 3 lines of context. `null` once the replacement
+            is hidden (the thread's root deleted). Untrusted for agents.
+        since:
+          type: [string, "null"]
+          description: |
+            What changed on the page from the original version to the live one, the suggestion
+            left out: unified diff, 3 lines of context; empty when the live version is the
+            original one. Untrusted for agents.
+        status:
+          description: |
+            The merge `merge3(original, live, suggested)` (`MERGE_STATUSES` in `core/forks.ts`,
+            D15). `unchanged`: the live version already reads as suggested, so accepting
+            publishes nothing and records the live version as `result`; it says nothing about
+            where the target is (that is `target.status`, whose `unchanged` means its lines
+            are untouched). `fast_forward`: the live version is still the original one.
+            `clean`: the page changed elsewhere and the edit merges. `conflict`: the page
+            changed the same lines (by line: an edit elsewhere in a one-line paragraph counts);
+            accept with a confirmed `target`, or decline.
+          oneOf:
+            - { type: string, enum: [unchanged, fast_forward, clean, conflict] }
+            - { type: "null" }
+        changes:
+          type: [string, "null"]
+          description: |
+            Unified diff from the live version to what accepting without a target would publish,
+            3 lines of context; empty when `unchanged`, `null` when `conflict` or closed.
+        conflicts:
+          type: array
+          description: "The regions that don't merge: `base` is the original version, `head` the suggested body."
+          items: { $ref: "#/components/schemas/MergeConflictRegion" }
+        target:
+          description: Where the quote's target is on the live version (#220); `null` when closed.
+          oneOf: [{ $ref: "#/components/schemas/SuggestionTarget" }, { type: "null" }]
+    AcceptSuggestionRequest:
+      type: object
+      additionalProperties: false
+      required: [base_version]
+      properties:
+        base_version:
+          $ref: "#/components/schemas/VersionId"
+          description: The live version the caller compared with. Moved since → `409 stale_base`.
+        target:
+          $ref: "#/components/schemas/ConfirmedTarget"
+          description: |
+            Put the replacement here on `base_version` instead of merging from the original
+            version (#220). Leave it out to merge.
+        version_note:
+          { type: string, maxLength: 200, description: "The new version's note (§7.2)." }
+        decision_note: { $ref: "#/components/schemas/SuggestionDecisionNote" }
+        keep_open:
+          type: boolean
+          default: false
+          description: Leave the thread open.
+        provenance:
+          $ref: "#/components/schemas/Provenance"
+          description: Client fields of the new version's provenance (§7.6).
+    DeclineSuggestionRequest:
+      type: object
+      additionalProperties: false
+      required: [decision_note]
+      properties:
+        decision_note:
+          allOf: [{ $ref: "#/components/schemas/SuggestionDecisionNote" }]
+          minLength: 1
+          pattern: "\\S"
+          description: Why it is declined; shown to the suggester and in the thread. Required, not blank.
+        keep_open:
+          type: boolean
+          default: false
+          description: Leave the thread open.
+    AcceptSuggestionResult:
+      type: object
+      additionalProperties: false
+      required: [suggestion, page, version, unchanged]
+      properties:
+        suggestion: { $ref: "#/components/schemas/Suggestion" }
+        page: { $ref: "#/components/schemas/Page" }
+        version:
+          $ref: "#/components/schemas/Version"
+          description: The new version, or the live version when `unchanged`.
+        unchanged: { type: boolean }
+    SuggestionEventData:
+      type: object
+      additionalProperties: false
+      description: |
+        `suggestion.created`, and `suggestion.updated` for every stored change (accepted,
+        declined, withdrawn). Delivered like comment events (D37): to receivers who can read
+        the page at delivery, on its page stream, on `GET /events` to its owner and followers
+        and the thread's participants (the suggester among them), and to webhooks as their
+        creator. Ids, states and version refs only: never the quote, the replacement or a note.
+      required: [page, thread, suggestion, state, original]
+      properties:
+        page: { $ref: "#/components/schemas/PageId" }
+        thread: { $ref: "#/components/schemas/CommentId" }
+        suggestion: { $ref: "#/components/schemas/SuggestionId" }
+        state: { $ref: "#/components/schemas/SuggestionState" }
+        original:
+          $ref: "#/components/schemas/VersionRef"
+          description: The original version the suggestion was made on.
+        result:
+          description: "`accepted`: the version accepting made or kept."
+          oneOf: [{ $ref: "#/components/schemas/VersionRef" }, { type: "null" }]
+
     # ── knowledge-base mounts (§13.5, D50) ──
     KbToken:
       type: string
@@ -5451,6 +6437,8 @@ components:
         - access.decided
         - merge_proposal.created
         - merge_proposal.updated
+        - suggestion.created
+        - suggestion.updated
     Event:
       type: object
       description: |
@@ -5475,6 +6463,7 @@ components:
             - $ref: "#/components/schemas/HandoffEventData"
             - $ref: "#/components/schemas/AccessEventData"
             - $ref: "#/components/schemas/MergeProposalEventData"
+            - $ref: "#/components/schemas/SuggestionEventData"
     PageEventData:
       type: object
       description: |
@@ -5571,6 +6560,8 @@ components:
               access_request,
               merge_proposal,
               merge_proposal_result,
+              suggestion,
+              suggestion_result,
             ]
           description: |
             - `mention`: a comment names me with `@handle`
@@ -5586,6 +6577,9 @@ components:
               and may review (D55); `page` is that page, never the fork
             - `merge_proposal_result`: a proposal I made was accepted or rejected, while I may
               still see it (D55)
+            - `suggestion`: someone suggests an edit on a page I own or follow (D56); given
+              instead of `comment` for the thread's root, and `mention` still comes first
+            - `suggestion_result`: a suggestion I made was accepted or declined (D56)
 
             No notification is ever about a page being forked: the source isn't told (D55).
         created_at: { $ref: "#/components/schemas/Timestamp" }
@@ -5632,6 +6626,20 @@ components:
               properties:
                 id: { $ref: "#/components/schemas/MergeProposalId" }
                 state: { $ref: "#/components/schemas/MergeProposalState" }
+            - type: "null"
+        suggestion:
+          description: |
+            `suggestion` and `suggestion_result`: the suggestion and its state now (D56).
+            `thread` is its thread, `version` the version accepting made, and `excerpt` the
+            start of the thread's root (`suggestion`) or of the decision note
+            (`suggestion_result`), never the replacement. Worked out when asked like every kind
+            (D40), so it is gone once the caller can't read the page. Untrusted.
+          oneOf:
+            - type: object
+              required: [id, state]
+              properties:
+                id: { $ref: "#/components/schemas/SuggestionId" }
+                state: { $ref: "#/components/schemas/SuggestionState" }
             - type: "null"
     Subscription:
       type: object
@@ -5779,6 +6787,13 @@ components:
             handoff:
               description: The thread's latest handoff, or null when it has none (v0.2).
               oneOf: [{ $ref: "#/components/schemas/Handoff" }, { type: "null" }]
+            suggestion:
+              description: |
+                The suggested edit this thread was started with, or null for an ordinary thread
+                (D56). Its state is its own: resolving or reopening the thread doesn't change it,
+                and deciding it resolves the thread unless asked not to. Sent from the
+                suggestions feature (#216) on.
+              oneOf: [{ $ref: "#/components/schemas/Suggestion" }, { type: "null" }]
             found_in_live:
               type: [boolean, "null"]
               description: |
@@ -6232,6 +7247,13 @@ components:
             A version made by accepting a merge proposal (D55). Only the id: never the fork or
             the proposer, who answer only through the proposal to those who may see it. A
             fork's version 1 carries no source either; that is `Page.forked_from`.
+        suggestion:
+          $ref: "#/components/schemas/SuggestionId"
+          readOnly: true
+          description: |
+            A version made by accepting a suggested edit (D56). The suggestion names its author
+            and thread to everyone who can read the page; the version's author is whoever
+            accepted it.
     Version:
       type: object
       required: [id, number, kind, title, note, size, sha256, author, base, forced, created_at]

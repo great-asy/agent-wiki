@@ -4,7 +4,7 @@
 
 A **thread** is a root comment with an anchor (§11.2) plus replies. Only roots carry anchor and state.
 
-Comments, anchors and reactions are contracted in D32 (migration `0006_comments`, `api/openapi.yaml` › comments); handoffs and `watch` follow in their own contract.
+Comments, anchors and reactions are contracted in D32 (migration `0006_comments`, `api/openapi.yaml` › comments); handoffs and `watch` follow in their own contract. A thread may carry a suggested edit (§11.8, D56).
 
 | Action | Who | Effect |
 | --- | --- | --- |
@@ -117,5 +117,57 @@ $ awiki watch --json
 5. `awiki review stop` ends it. Its open notes can go along as comments: `awiki publish <file> --with-review-notes` (D22).
 
 Only one agent session "owns" a review server; a second `review wait` gets `conflict` (`owned`) unless `--takeover`.
+
+## 11.8 Suggested edits (v0.6)
+
+Contract: D56; permissions in §12.12; schema `0025_suggestions`; routes under `suggestions` in `api/openapi.yaml`; constants and the pure rules in `core/suggestions.ts`; the quote locator and target status in `core/suggestion-locate.ts` (with `suggestion-text.ts`, `suggestion-text-md.ts`).
+
+A **suggestion** proposes to replace one quoted span of one version (the **original version**) with other text. It is a thread: making one starts a thread whose root carries the quote as its anchor, the original version, and the author's explanation; the discussion is the thread's replies, and reactions, mentions, resolve, reopen and handoffs work as on any thread.
+
+```text
+$ awiki suggestion create pg_7f3k2m9qx0ab@3 --quote "dropped by 18%" --replace "dropped by 21%" --body "See the March run." --json
+{"suggestion":{"id":"sg_…","state":"open","version":{"number":3,…},"source":{"start":1180,"end":1194},…},"thread":{…}}
+```
+
+- **Kinds and selections**: `md`, `html` and `slides` pages; a `text` anchor, or a text quote on one slide. Element, image and whole-page anchors, and `app` pages, are refused with a reason; the answer suggests a comment instead.
+- **Quote to source**: the server finds the quote once, when the suggestion is made, in the original version's stored body: whitespace collapsed, entities decoded, inline markup looked through (Markdown tried as its source first, as the reader shows it), never fuzzy. The span is widened over inline elements the quote covers whole, and must be text of one block with no image, line break, comment or raw HTML in it and no element cut; places that fail this (a link's address, a code block) are dropped first, then it must be found exactly once (prefix and suffix break ties, as in §11.3). Otherwise `quote_not_in_source`, `quote_crosses_markup` or `quote_ambiguous`. The span is stored; versions never change, so neither does it. A quote that covers a link or other element whole replaces its markup too; the preview says so.
+- **Replacement**: one line, ≤ 2,000 characters, may be empty. Inline Markdown without raw HTML on `md` pages (`html_in_replacement`); plain text on HTML pages, escaped when applied. It never adds markup, and once put at its span it may change nothing outside it (`replacement_changes_markup`: an unpaired `**`, backtick or `](url)` that pairs with the text around it, a `<` that makes a tag with the next letters). It can't be changed afterwards: withdraw and suggest again.
+- **States**: `open` → `accepted` | `declined` (an editor, with a reason) | `withdrawn` (its author, or deleting the thread's root, which also clears the replacement in storage). Final; declined and withdrawn suggestions are never applied. Deciding resolves the thread unless `--keep-open`; resolving or reopening the thread by hand leaves the suggestion as it is, so `handoff done` on a suggestion thread works as always.
+- **Compare first** (`awiki suggestion show <sg_> --compare`): the suggestion alone (`proposed`, original → suggested), what the page changed since (`since`, original → live), what accepting would publish (`status`, `changes`, `conflicts`, by the line merge of D15), and where the target is now (`target`: `unchanged`, `moved`, `changed`, `ambiguous`, `missing`, with the places found). It names the live version to pass as `--base`. Closed suggestions show `proposed` only. `awiki suggestion ls <page> --applies` marks which open suggestions would still merge.
+- **Accept** (`awiki suggestion accept <sg_> --base <v> [--target …]`) is a publish on the page. Without a target it merges; with one (picked from `compare`, or a quote on the live version) the editor has said where the words go now, and they go there:
+
+```text
+accept(actor, suggestion, { base_version, target? }):
+  BEGIN
+  require suggestionDecideDenial(actor, page) is null              # canEdit, tokens write
+  s = SELECT … FROM suggestions WHERE id = ? (FOR UPDATE on PG)
+  if s.state != open                 → conflict(suggestion_state)   # declined, withdrawn: never applied
+  if page.live != base_version       → conflict(stale_base)         # hard rule 4, no force
+  if form(original) != form(live)    → conflict(kind_changed)       # Markdown versus HTML
+  t = suggestionTarget(original, s.span, live, quote)
+  if target:
+    span = target.source ?? locateQuote(live, target.anchor)        # same locator as create
+    c = confirmTarget(original, s.span, live, quote, span)          # one span of text, and the
+    require c is not a refusal                                      # quote's text unless the quote is
+                                                                    # gone; else 400, field target
+  else:
+    suggested = suggestedBody(kind, body(s.version), s.span, s.replacement)
+    merged = merge3(body(s.version), body(live), suggested)         # D15; by line; base = original
+    if merged has conflicts or t.status != unchanged
+                                     → conflict(merge_conflict, t.status)
+    span = t.matches[0]                                             # merged = live + replacement here
+  require appliedRefusal(live.kind, body(live), span, s.replacement) is null
+                                     → else conflict(replacement_changes_markup)
+  body = suggestedBody(live.kind, body(live), span, s.replacement)
+  v = publish(page, body, base = live, provenance.suggestion = s.id)   # §7.3; may be unchanged
+  UPDATE suggestions SET state = accepted, result = v,
+         target = (live, span, c.replaced)? … WHERE id = s.id AND state = open
+  resolve thread unless keep_open
+  insert events(page.published, suggestion.updated, thread.resolved?)
+  COMMIT
+```
+
+- **Stale targets** (#220): the target's status is worked out from the original span, the live body and the quote, with the same exact locator; nothing is ever applied by itself. `moved`, `changed` and `ambiguous` list the places on the live version an editor may confirm; `missing` and a `changed` without a place leave decline, or a target the editor selects on the live version. A confirmed target reads as the quote; only when the quote is gone (`changed` with a `region`, inside it, or `missing`) may it be other words, which are recorded and shown with the decision (`target.replaced_text`). Another edit before the confirmation is `stale_base`, the suggestion stays open, and the editor compares again.
+- **Agents**: suggestions arrive as threads in `awiki comments --json` (with `suggestion`) and in `awiki watch` handoffs like any thread; quote, replacement and replies are wrapped as untrusted (§16.4).
 
 **Security.** Notes become work for an agent, so nothing but the person's browser may write them. The server listens on 127.0.0.1 only and checks `Host` (DNS rebinding); every request needs the review's random key (a `SameSite=Strict` cookie set by the opened address, or a bearer token for the CLI, kept in a 0600 file in the state directory); browser writes also need our `Origin`. The draft runs in the usual sandbox from a second port, with the content origin's CSP, so it can't reach the API. A review with no open tab and no waiting agent stops after 8 hours.
