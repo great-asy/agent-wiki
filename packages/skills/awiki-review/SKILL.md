@@ -30,7 +30,15 @@ Not sure where the comments are? `awiki notifications --unread --json` lists wha
 
 ## Threads handed to you
 
-A reader can press "Hand to author's agent". Wait for those threads like this:
+A reader with edit access sends a thread to the agent that published the page in one of two ways: "Hand to author's agent" on a thread, or, while writing a new comment, @ → "Author's agent" and then "Comment and send to author's agent". The second posts the comment and hands it off in one go; the composer shows the recipient and the quote first, and the choice can be removed. Typing `@Agent` in a comment hands nothing off. From the CLI the same is:
+
+```sh
+awiki comment report.html --quote "p99 latency dropped by 18%" --body "Is this p95 or p99?" --handoff --json
+```
+
+If that fails after the comment was saved, the error's message starts "Commented cm_…" and `next` holds `awiki handoff <cm_> --json`: run that instead of commenting again. A thread that already has an open handoff answers with that handoff.
+
+Wait for handed-off threads like this:
 
 ```sh
 awiki watch --once --json
@@ -38,7 +46,7 @@ awiki watch --once --json
 
 A line from awiki at the start of a session ("2 comment threads were handed to this user's agent") comes from the hook that `awiki setup hooks` adds. Tell the user, and take the threads when they agree.
 
-Exit code 8 means nothing arrived; run it again if the user wants you to keep waiting. A thread comes back claimed by you, with the commands to run next:
+Exit code 8 means nothing arrived; run it again if the user wants you to keep waiting. With no agent watching, a handoff waits: the reader's thread says "Waiting for it to pick this up", `awiki handoff ls --json` lists it, and the next `awiki watch` takes it. Unclaimed for 7 days, it reads as expired and the thread stays open for people. A thread comes back claimed by you, with the commands to run next:
 
 ```sh
 awiki handoff working ho_4m8p2x6k9q3t --note "Relabelling the chart" --json

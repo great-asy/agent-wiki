@@ -45,6 +45,43 @@ export function errorText(err: unknown): string {
 
 const located = (a: Anchor) => a.type !== "page";
 
+/**
+ * A thread whose comment was saved but not sent to the author's agent (#225).
+ * `retry` is false when trying again can't help: access to hand off is gone,
+ * or the thread was resolved meanwhile.
+ */
+export interface HandoffTrouble {
+  text: string;
+  retry: boolean;
+}
+
+/** Hands a saved thread off; what went wrong, or null when it has a handoff now. */
+async function sendToAgent(threadId: string): Promise<HandoffTrouble | null> {
+  try {
+    await handOff(threadId);
+    return null;
+  } catch (err) {
+    // Already handed off (a retry after a lost answer, or another tab): the thread shows it.
+    if (err instanceof ApiError && err.reason === "handoff_open") return null;
+    if (err instanceof ApiError && err.reason === "thread_resolved") {
+      return {
+        text: "Your comment is saved, but the thread was resolved. Reopen it to send it to the author's agent.",
+        retry: false,
+      };
+    }
+    if (err instanceof ApiError && (err.code === "forbidden" || err.code === "not_found")) {
+      return {
+        text: `Your comment is saved, but you can no longer send it to the author's agent: ${errorText(err)}`,
+        retry: false,
+      };
+    }
+    return {
+      text: `Your comment is saved, but it wasn't sent to the author's agent: ${errorText(err)}`,
+      retry: true,
+    };
+  }
+}
+
 /** Where each thread sits in the page, once the bridge has looked. */
 export interface Placement {
   top: Map<string, number>;
@@ -70,6 +107,9 @@ export function useComments(input: ShellInput, send: (m: ShellMessage) => void) 
   const [scrollY, setScrollY] = useState(0);
   const [picking, setPicking] = useState(false);
   const [part, setPart] = useState<PickedPart | null>(null);
+  const [handoffTrouble, setHandoffTrouble] = useState<ReadonlyMap<string, HandoffTrouble>>(
+    () => new Map(),
+  );
   const pickingRef = useRef(false);
   pickingRef.current = picking;
   const scrollRef = useRef(0);
@@ -242,11 +282,27 @@ export function useComments(input: ShellInput, send: (m: ShellMessage) => void) 
     [reload],
   );
 
+  /** Hands a saved thread to the author's agent and keeps what went wrong for its card. */
+  const deliver = useCallback(async (threadId: string) => {
+    const trouble = await sendToAgent(threadId);
+    setHandoffTrouble((m) => {
+      const next = new Map(m);
+      if (trouble) next.set(threadId, trouble);
+      else next.delete(threadId);
+      return next;
+    });
+  }, []);
+
   const pageId = input.page.id;
   const versionNumber = String(input.version.number);
   const actions = useMemo(
     () => ({
-      post: (body: string, anchor: Anchor | null) =>
+      /**
+       * A new thread; with `toAgent` (chosen in the composer's @ picker, #225)
+       * it is handed to the author's agent once saved. A failed handoff keeps
+       * the comment and leaves a retry on the thread, never a second comment.
+       */
+      post: (body: string, anchor: Anchor | null, toAgent = false) =>
         write(async () => {
           const made = await postComment(pageId, {
             body,
@@ -257,7 +313,10 @@ export function useComments(input: ShellInput, send: (m: ShellMessage) => void) 
           sendRef.current({ type: "clear-selection" });
           if (pickingRef.current) stopPick();
           setActiveState(made.id);
+          if (toAgent) await deliver(made.thread_id ?? made.id);
         }),
+      /** Only the handoff, for a thread whose comment is already saved. */
+      retryHandOff: (threadId: string) => write(() => deliver(threadId)),
       reply: (threadId: string, body: string) =>
         write(() => postComment(pageId, { body, parent_id: threadId })),
       edit: (id: string, body: string) => write(() => editComment(id, body)),
@@ -268,7 +327,7 @@ export function useComments(input: ShellInput, send: (m: ShellMessage) => void) 
       react: (c: Comment, name: ReactionName) =>
         write(() => react(c.id, name, !c.reactions.some((r) => r.name === name && r.mine))),
     }),
-    [write, pageId, versionNumber, stopPick],
+    [write, deliver, pageId, versionNumber, stopPick],
   );
 
   return {
@@ -294,6 +353,8 @@ export function useComments(input: ShellInput, send: (m: ShellMessage) => void) 
     onBridge,
     pushHighlights,
     actions,
+    /** Saved threads that didn't reach the author's agent, by thread id. */
+    handoffTrouble,
     /** Fetch the threads again (live updates, §8.8). */
     refresh: reload,
   };

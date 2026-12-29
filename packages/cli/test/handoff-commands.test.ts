@@ -121,4 +121,44 @@ describe("the handoff loop", () => {
     expect(failed.handoff.state).toBe("failed");
     expect((await alice.r("handoff", "ls")).stdout).toBe("No handoffs.\n");
   });
+
+  it("keeps the comment when `comment --handoff` can't hand off, and retries only the handoff (#225)", async () => {
+    const alice = await cli("alice");
+    await writeFile(alice.file("q.md"), "# Q\n\np99 dropped by 18%\n");
+    const page = (await alice.j("publish", "q.md")).page.id as string;
+    await alice.j("share", page, "--visibility", "internal");
+
+    // Bob may comment but not edit: the comment is saved, the handoff is refused.
+    const bob = await cli("bob");
+    const args = ["comment", page, "--quote", "p99 dropped by 18%", "--body", "p95?", "--handoff"];
+    const refused = await bob.r(...args, "--json");
+    expect(refused.code).toBe(4);
+    const e = err(refused);
+    expect(e.code).toBe("forbidden");
+    expect(e.details).toMatchObject({ need: "edit" });
+    const saved = /^Commented (cm_[0-9a-z]{12}), but the handoff failed: /.exec(e.message)?.[1];
+    expect(saved).toBeDefined();
+    expect(e.next[0]).toBe(`awiki handoff ${saved} --json`);
+
+    // Given edit access, the handoff alone: still one thread on the page.
+    await alice.j("grant", page, "bob", "--scope", "edit");
+    const retried = await bob.j("handoff", saved as string);
+    expect(retried.handoff).toMatchObject({ thread: saved, state: "pending" });
+    const threads = (await bob.j("comments", page)).items;
+    expect(threads.map((t: { id: string }) => t.id)).toEqual([saved]);
+    expect(threads[0].handoff).toMatchObject({ id: retried.handoff.id, state: "pending" });
+
+    // A reply with --handoff on a thread that is already handed off reports that handoff.
+    const again = await bob.j(
+      "comment",
+      page,
+      "--parent",
+      saved as string,
+      "--body",
+      "And the unit?",
+      "--handoff",
+    );
+    expect(again.handoff).toEqual({ id: retried.handoff.id, state: "pending" });
+    expect((await bob.j("handoff", "ls", "--role", "requested")).items).toHaveLength(1);
+  });
 });

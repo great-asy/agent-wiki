@@ -1,8 +1,9 @@
 import { REACTION_EMOJI, REACTIONS, type ReactionName } from "@awiki/core/anchors";
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ShellInput } from "../input.js";
 import type { Comment, Thread } from "./comments-api.js";
-import { canHandOffAgain, HandoffRow } from "./Handoff.js";
+import { canHandOffAgain, HandoffRow, HandoffTroubleRow } from "./Handoff.js";
 import { About } from "./Pick.js";
 import type { CommentsState } from "./useComments.js";
 
@@ -16,7 +17,10 @@ function when(ms: number): string {
   return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** Textarea with Post / Cancel; ⌘/Ctrl+Enter posts. */
+/**
+ * Textarea with Post / Cancel; ⌘/Ctrl+Enter posts. `above` goes over the
+ * textarea and `tools` next to Cancel (the new-thread composer's recipient).
+ */
 export function Composer({
   placeholder,
   submit,
@@ -24,6 +28,8 @@ export function Composer({
   initial = "",
   label = "Comment",
   autoFocus = false,
+  above,
+  tools,
 }: {
   placeholder: string;
   submit: (body: string) => Promise<string | null>;
@@ -31,6 +37,8 @@ export function Composer({
   initial?: string;
   label?: string;
   autoFocus?: boolean;
+  above?: ComponentChildren;
+  tools?: ComponentChildren;
 }) {
   const [body, setBody] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -55,6 +63,7 @@ export function Composer({
         void go();
       }}
     >
+      {above}
       <textarea
         ref={area}
         value={body}
@@ -71,6 +80,7 @@ export function Composer({
       />
       {error && <p class="awiki-c-error">{error}</p>}
       <div class="awiki-composer-actions">
+        {tools}
         {cancel && (
           <button type="button" class="awiki-c-btn" onClick={cancel}>
             Cancel
@@ -214,6 +224,7 @@ export function ThreadCard({
   const { viewer } = input;
   const canState = viewer.can_edit || viewer.me?.handle === t.author.handle;
   const other = t.anchor_version && t.anchor_version.number !== input.version.number;
+  const trouble = s.handoffTrouble.get(t.id);
   return (
     <article
       ref={card}
@@ -241,7 +252,13 @@ export function ThreadCard({
           {t.resolved.note ? `: ${t.resolved.note}` : ""}
         </p>
       )}
-      {t.handoff && <HandoffRow h={t.handoff} />}
+      {t.handoff && <HandoffRow h={t.handoff} pageId={input.local ? undefined : input.page.id} />}
+      {trouble && (
+        <HandoffTroubleRow
+          text={trouble.text}
+          retry={trouble.retry ? () => s.actions.retryHandOff(t.id) : null}
+        />
+      )}
       {error && <p class="awiki-c-error">{error}</p>}
       {active && replying && (
         <Composer
@@ -277,19 +294,23 @@ export function ThreadCard({
               {t.state === "open" ? "Resolve" : "Reopen"}
             </button>
           )}
-          {!input.local && viewer.can_edit && t.state === "open" && canHandOffAgain(t.handoff) && (
-            <button
-              type="button"
-              class="awiki-c-btn"
-              title="Ask the agent that wrote this page to act on this thread"
-              onClick={async (e) => {
-                e.stopPropagation();
-                setError(await s.actions.handOff(t.id));
-              }}
-            >
-              Hand to author's agent
-            </button>
-          )}
+          {!input.local &&
+            viewer.can_edit &&
+            t.state === "open" &&
+            canHandOffAgain(t.handoff) &&
+            !trouble?.retry && (
+              <button
+                type="button"
+                class="awiki-c-btn"
+                title="Ask the agent that wrote this page to act on this thread"
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  setError(await s.actions.handOff(t.id));
+                }}
+              >
+                Hand to author's agent
+              </button>
+            )}
         </div>
       )}
     </article>
