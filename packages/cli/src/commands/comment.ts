@@ -335,16 +335,49 @@ export async function comment(ctx: Ctx, args: ParsedArgs): Promise<Output> {
   const where = res.body.anchor ? ` ${describeAnchor(res.body.anchor)}` : "";
   if (boolFlag(args, "handoff")) {
     // Hand the new thread (or the thread replied to) to the page author's agent (§11.5).
+    const thread = res.body.thread_id;
     const note = stringFlag(args, "note");
-    const ho = await t.client.request<{ id: string; target: { user: { handle: string } } }>(
-      "POST",
-      `/comments/${res.body.thread_id}/handoffs`,
-      { body: note ? { note } : {}, idempotent: true },
-    );
+    let ho: { id: string; state: string; target: string | null };
+    try {
+      const made = await t.client.request<{ id: string; target: { user: { handle: string } } }>(
+        "POST",
+        `/comments/${thread}/handoffs`,
+        { body: note ? { note } : {}, idempotent: true },
+      );
+      ho = { id: made.body.id, state: "pending", target: made.body.target.user.handle };
+    } catch (err) {
+      if (!(err instanceof AwikiError)) throw err;
+      const details = err.details as
+        | { reason?: unknown; handoff?: { id?: unknown; state?: unknown } }
+        | undefined;
+      const open = details?.handoff;
+      // The thread already has an unfinished handoff: the comment is on it now (#225).
+      if (
+        details?.reason === "handoff_open" &&
+        typeof open?.id === "string" &&
+        typeof open.state === "string"
+      ) {
+        ho = { id: open.id, state: open.state, target: null };
+      } else {
+        // The comment is saved: retry only the handoff, so it isn't posted twice (#225).
+        throw new AwikiError(
+          err.code,
+          `Commented ${res.body.id}, but the handoff failed: ${err.message}`,
+          {
+            hint: err.hint ?? `Retry the handoff alone with \`awiki handoff ${thread}\`.`,
+            next: [`awiki handoff ${thread} --json`, ...err.next],
+            ...(err.details ? { details: err.details } : {}),
+            retryable: false,
+          },
+        );
+      }
+    }
     return emit(
       ctx,
-      { ...commentOut(res.body, t.page), handoff: { id: ho.body.id, state: "pending" } },
-      `Commented ${res.body.id}${where}; handed to @${ho.body.target.user.handle}'s agent (${ho.body.id}).`,
+      { ...commentOut(res.body, t.page), handoff: { id: ho.id, state: ho.state } },
+      ho.target
+        ? `Commented ${res.body.id}${where}; handed to @${ho.target}'s agent (${ho.id}).`
+        : `Commented ${res.body.id}${where}; the thread already has ${ho.id} (${ho.state}).`,
     );
   }
   return emit(

@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { ShellInput } from "../input.js";
 import type { Thread } from "./comments-api.js";
 import { Icon } from "./Icon.js";
-import { About } from "./Pick.js";
-import { Composer, ThreadCard } from "./Thread.js";
+import { NewThread } from "./NewThread.js";
+import { ThreadCard } from "./Thread.js";
 import type { CommentsState } from "./useComments.js";
 
 /**
@@ -86,23 +86,7 @@ export function CommentsPanel({ s, input }: { s: CommentsState; input: ShellInpu
         </span>
       </div>
       <div class="awiki-comments-body">
-        {s.draft && (
-          <div class="awiki-thread active awiki-draft">
-            {s.draft.anchor && <About anchor={s.draft.anchor} local={Boolean(input.local)} />}
-            <Composer
-              placeholder={
-                !s.draft.anchor
-                  ? "Comment on the whole page"
-                  : s.draft.anchor.type === "text"
-                    ? "Comment on the selected text"
-                    : "Comment on this part"
-              }
-              autoFocus
-              cancel={s.cancelDraft}
-              submit={(body) => s.actions.post(body, s.draft?.anchor ?? null)}
-            />
-          </div>
-        )}
+        {s.draft && <NewThread s={s} input={input} />}
         {!s.draft && viewer.can_comment && tab === "open" && (
           <button
             type="button"

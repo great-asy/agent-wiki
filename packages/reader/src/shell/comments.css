@@ -354,3 +354,74 @@
     animation: none;
   }
 }
+/* The new-thread composer's @ picker and recipient (#225). */
+.awiki-mention {
+  position: relative;
+  margin-right: auto;
+}
+.awiki-mention-btn {
+  min-width: 20px;
+  text-align: center;
+  font-weight: 600;
+}
+.awiki-mention-menu {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  background: var(--awiki-bg);
+  border: 1px solid var(--awiki-line);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 14%);
+}
+.awiki-mention-item {
+  all: unset;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* Big enough to tap. */
+  min-height: 44px;
+  justify-content: center;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.awiki-mention-item:hover,
+.awiki-mention-item:focus-visible {
+  background: color-mix(in srgb, var(--awiki-accent) 12%, transparent);
+}
+.awiki-recipient {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--awiki-accent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--awiki-accent) 8%, transparent);
+  font-size: 12px;
+}
+.awiki-recipient > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.awiki-recipient .awiki-c-link {
+  min-width: 24px;
+  min-height: 24px;
+  text-align: center;
+}
+.awiki-handoff-trouble {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+}

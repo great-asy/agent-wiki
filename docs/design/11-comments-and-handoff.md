@@ -68,7 +68,7 @@ A **handoff** asks an agent to act on a thread. It is how feedback reaches the a
 
 ```mermaid
 stateDiagram-v2
-  [*] --> pending: reader clicks "Hand to author's agent"<br/>or awiki comment --handoff
+  [*] --> pending: reader clicks "Hand to author's agent",<br/>sends a new comment to "Author's agent",<br/>or awiki comment --handoff
   pending --> claimed: awiki watch picks it up
   claimed --> working: awiki handoff working
   working --> working: awiki handoff working (renews the claim)
@@ -85,6 +85,7 @@ stateDiagram-v2
 ```
 
 - **Routes** (`api/openapi.yaml`, tag `handoffs`): `POST /comments/:id/handoffs` creates one (a reply id hands off its thread); `GET /handoffs` lists mine; `GET /handoffs/:id`; `POST /handoffs/watch` waits and claims (§11.6); `POST /handoffs/:id/{claim,working,done,failed}`. Threads carry their latest handoff as `handoff`.
+- **From the composer** (#225): a new comment's @ picker has "Author's agent". Chosen, the composer shows the recipient and the quote, which can be removed, and its button reads "Comment and send to author's agent": it posts the comment, then `POST /comments/:id/handoffs` for its thread, the same two calls as `awiki comment --handoff`. Only that choice hands off: `@Agent` in the text, a mention, a selection or a page message never does (D11). Offered to editors outside local review. When the comment is saved but the handoff fails, the thread shows the comment with the error and a retry that makes only the handoff; an open handoff (`handoff_open`) is shown instead of an error, and lost access (`forbidden`, `not_found`) or a resolved thread offers no retry.
 - **Who may create**: page editors (`handoffDenial` in `core/permissions.ts`), so random readers cannot drive someone's agent. Tokens need the `comment` scope, not `write` (D36). One unfinished handoff per thread (`409 handoff_open`); a resolved thread must be reopened first (`409 thread_resolved`).
 - **Target**: the author of the live version (usually the page owner) as `target_user_id`, and `target_session` = `provenance.agent.session` of that version if present.
 - **Who may claim**: the target user (`handoffClaimDenial`); tokens need `comment`. If `target_session` is set, only a watcher from that session may claim for the first 2 minutes (`409 handoff_reserved` with `until`); after that, any watcher of the target user (D21). Two watchers never get the same handoff: the claim is one conditional `UPDATE`.

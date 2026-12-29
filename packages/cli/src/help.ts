@@ -343,7 +343,11 @@ selector whose last part starts with a tag name). Bodies are Markdown, up to
   --note <text>     With --resolve: what was done, e.g. "Fixed in v5";
                     with --handoff: context for the agent
   --handoff         Also hand the thread to the page author's agent
-                    (needs edit access; see awiki help handoff)
+                    (needs edit access; see awiki help handoff). If the
+                    comment is saved but the handoff fails, the error says
+                    so and its next step retries the handoff alone
+                    (awiki handoff <cm_…>), so don't post the comment again.
+                    A thread that already has an open handoff reports it.
 
 Resolve and reopen work for the thread's author and the page's editors.
 Delete works for the author and the page's managers; replies keep their place.
@@ -353,6 +357,7 @@ the page's comments are turned off.
 Examples:
   awiki comment ./report.html --body "Source for this number?" --quote "p99 latency dropped by 18%" --json
   awiki comment pg_7f3k2m9qx0ab --body "Done in v4." --parent cm_2b6d9q4r7t1v
+  awiki comment ./report.html --quote "p99 latency dropped by 18%" --body "p95 or p99?" --handoff --json
   awiki comment --resolve cm_2b6d9q4r7t1v --note "Fixed in v4"
 `,
   react: `Usage: awiki react <cm_…> <name> [--remove]
