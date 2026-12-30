@@ -10,8 +10,9 @@
  * - `handoffDenial` / `handoffClaimDenial`: handing a thread to an agent, and
  *   claiming or updating that handoff (§11.5). Its states and timing are in
  *   `handoffs.ts`.
- * - Forks and merge proposals (D55) are in `permissions-forks.ts`, built only
- *   from the functions here.
+ * - Forks and merge proposals (D55) are in `permissions-forks.ts`, and named
+ *   agents with the requests sent to them (D58) in `permissions-agents.ts`,
+ *   both built only from the functions here.
  * - The SQL form for lists and search, and the loader that builds `PageAccess`
  *   rows, live in `permissions-sql.ts`; a property test proves they agree with
  *   these functions (D5). Never write permission logic anywhere else.
@@ -94,8 +95,15 @@ export type Denial =
   | {
       code: "forbidden";
       /** What is missing: a permission, or (with reason "scope") the token scope to add. */
-      need: "read" | "edit" | "manage" | "handoff" | TokenScope;
-      reason?: "password_required" | "scope" | "comments_off" | "not_target";
+      need: "read" | "edit" | "manage" | "handoff" | "person" | TokenScope;
+      reason?:
+        | "password_required"
+        | "scope"
+        | "comments_off"
+        | "not_target"
+        | "not_bound"
+        | "not_requester"
+        | "agent_token";
     };
 
 const NOT_FOUND: Denial = { code: "not_found" };

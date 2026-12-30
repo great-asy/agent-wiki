@@ -351,6 +351,10 @@ CREATE TABLE blob_uploads (                      -- files are sent ahead of the 
 
 `0024_forks` (D55, §7.10): `page_forks (page_id, source_page_id, source_version_id, created_by, created_at)`, one immutable row per fork whose base is a version of its source (composite foreign key to `versions (page_id, id)`); `merge_proposals` (`mp_…`) with a pinned `head_version_id` of the fork, `state` in `open | accepted | rejected | withdrawn`, `result_version_id` of the target exactly when accepted, a target that is the fork's own source (`(fork_page_id, target_page_id)` references `page_forks (page_id, source_page_id)`), and at most one open proposal per fork (partial unique index). Neither table grants access; both go with either page on purge.
 
+### Named agents (v0.7)
+
+`0027_agent_targets` (D58, §11.8): `agents` (`ag_…`): owner, a name unique per owner, `discoverable` (`owner | members`), `state` (`active | disabled`) and the bound watcher's `token_id` (at most one agent per token). `agent_requests` (`rq_…`), separate from `handoffs`: one row per (create call, agent), with `group_id` (`rg_…`), `kind` (`fix | question | review`), the recorded `version_id` (a version of the page), `target_user_id` tied to the agent's owner by a composite foreign key, D21's states plus `cancelled`, `retry_of` (same group and agent, at most one retry), `reply_comment_id` (unique: one answer per request) and `result_version_id` (fixes only). At most one unfinished request per (thread, agent) (partial unique index). Neither table grants access.
+
 ### PDFs and covers (v0.4)
 
 ```sql

@@ -7,6 +7,7 @@ export const API_PREFIX = "/api/v1";
 /** Port the server listens on when none is configured. */
 export const DEFAULT_PORT = 7420;
 
+export * from "./agents.js";
 export * from "./anchors.js";
 export * from "./app-manifest.js";
 export * from "./assets.js";
@@ -23,6 +24,7 @@ export * from "./kb-sections.js";
 export * from "./page-links.js";
 export * from "./page-text.js";
 export * from "./permissions.js";
+export * from "./permissions-agents.js";
 export * from "./permissions-forks.js";
 export * from "./permissions-sql.js";
 export * from "./reads.js";

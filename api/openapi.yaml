@@ -64,6 +64,8 @@ tags:
     description: What happened that concerns me, and what I have seen of it (§15.4, D40).
   - name: handoffs
     description: Handing a comment thread to the page author's agent (§11.5, §11.6, D21).
+  - name: agents
+    description: Named agents, and the fixes, questions and reviews people send them (§11.8, D58).
   - name: forks
     description: Forking a version of a page, and proposing a fork's version back to its source (§7.10, D55).
 
@@ -4356,6 +4358,688 @@ paths:
         "410": { $ref: "#/components/responses/Gone" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  # ─────────────────── named agents and their requests (D58) ───────────────────
+  /agents:
+    get:
+      tags: [agents]
+      operationId: listAgents
+      summary: My agents
+      description: |
+        The caller's own agents, newest first, with their owner-only fields (`AgentOwnerView`).
+        There is no list of other people's agents: someone else's agent is shown only as a
+        recipient on a page (`GET /pages/{page_id}/agents`) or on a request (D58). Tokens need
+        `comment`. CLI `awiki agent ls`.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Agents.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListEnvelope"
+                  - properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/AgentOwnerView" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+    post:
+      tags: [agents]
+      operationId: registerAgent
+      summary: Register an agent
+      description: |
+        Any signed-in user (`registerAgentDenial`; tokens need `comment`). Called with a token,
+        the agent is bound to that token: it becomes the agent's watcher, the only one that may
+        claim its requests. Called from a browser it is created unbound; run
+        `awiki agent bind <name>` with the watcher's token. No client-supplied display name or
+        agent session id proves anything about the watcher; only the token does (D58).
+
+        `name` is unique per owner (`409 conflict`, `reason: "agent_name_taken"`). A token
+        already bound to another agent is `409 conflict` with `reason: "agent_bound"`; unbind or
+        disable that one first. CLI `awiki agent register <name> [--owner-only]`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { $ref: "#/components/schemas/AgentName" }
+                discoverable: { $ref: "#/components/schemas/AgentDiscoverability" }
+            examples:
+              reviewer: { value: { name: reviewer, discoverable: members } }
+      responses:
+        "201":
+          description: Registered (and bound, when called with a token).
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentOwnerView" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agents/{agent_id}:
+    get:
+      tags: [agents]
+      operationId: getAgent
+      summary: One of my agents
+      description: |
+        Its owner only (`agentManageDenial`); `404` to everyone else, also when the id exists.
+        CLI `awiki agent show <name|ag_>`.
+      parameters:
+        - $ref: "#/components/parameters/AgentPath"
+      responses:
+        "200":
+          description: The agent.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentOwnerView" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+    patch:
+      tags: [agents]
+      operationId: updateAgent
+      summary: Rename, change discoverability, disable or enable
+      description: |
+        Its owner only (`agentManageDenial`; tokens need `comment`). Renaming keeps the id, so
+        requests and past replies follow the agent; a taken name is `409 agent_name_taken`.
+
+        Disabling (`state: "disabled"`) cancels every unfinished request of the agent in the
+        same transaction (`cancelled`, `cancel_reason: "agent_disabled"`, one
+        `agent_request.updated` event each) and releases their claims. Enabling again starts
+        afresh: cancelled requests stay cancelled; their requesters may retry them. Agents are
+        not deleted in v0.7, so the replies they wrote keep their attribution.
+        CLI `awiki agent rename <name> <new>`, `awiki agent set <name> --discoverable …`,
+        `awiki agent disable <name>`, `awiki agent enable <name>`.
+      parameters:
+        - $ref: "#/components/parameters/AgentPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                name: { $ref: "#/components/schemas/AgentName" }
+                discoverable: { $ref: "#/components/schemas/AgentDiscoverability" }
+                state: { $ref: "#/components/schemas/AgentState" }
+      responses:
+        "200":
+          description: The agent after the change.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentOwnerView" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agents/{agent_id}/binding:
+    put:
+      tags: [agents]
+      operationId: bindAgent
+      summary: Bind the calling token as the agent's watcher
+      description: |
+        Its owner only, and only with a token: the calling token becomes the agent's watcher
+        (`agentManageDenial`; a browser session is `400 invalid_argument` with
+        `reason: "token_required"`, since a browser can't watch). It replaces any earlier
+        binding: the old token's claims are released (`pending` again) in the same
+        transaction, and its later updates get `409 handoff_claimed_elsewhere`. A token bound
+        to another agent is `409 agent_bound`. Revoking or expiring the bound token unbinds the
+        agent without a call: requests wait until a new token is bound. Binding again with
+        the same token changes nothing. CLI `awiki agent bind <name>`.
+      parameters:
+        - $ref: "#/components/parameters/AgentPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Bound.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentOwnerView" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      tags: [agents]
+      operationId: unbindAgent
+      summary: Unbind the agent's watcher
+      description: |
+        Its owner only (`agentManageDenial`), from any of their sessions or tokens with
+        `comment`, so a lost or leaked watcher can be cut off from anywhere. Releases the old
+        token's claims. Requests keep waiting for a new binding until they expire; disable the
+        agent to cancel them instead. `204` also when nothing was bound.
+        CLI `awiki agent unbind <name>`.
+      parameters:
+        - $ref: "#/components/parameters/AgentPath"
+      responses:
+        "204":
+          description: Unbound.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /pages/{page_id}/agents:
+    get:
+      tags: [agents]
+      operationId: listPageAgents
+      summary: Agents the caller may ask on this page
+      description: |
+        Who may be asked for a `kind` on this page, for the composer's picker and
+        `awiki agent ls --page`. Only callers who may ask (`agentRequestDenial`: page editors;
+        tokens need `comment`; a token bound to an agent is `403`, `need: "person"`); otherwise
+        the answer is that denial, `404` for a page they can't read.
+
+        An agent is listed when `agentEligible` holds now, for this caller and kind: it is
+        active; it is the caller's own, or it is `members`-discoverable and its owner has an
+        explicit place on the page (owns it, is in its space, or holds a grant; reading an
+        internal or public page is not a place); and its owner can carry the kind out (read
+        and `comment`; edit for a fix; comments on for a question or a review). The filter
+        runs over the whole candidate set before pagination (hard rule 6). There is no global
+        directory. Equal names of two owners are told apart by `owner`; availability is
+        `online` or `offline` and never shows a token, a session id or when the watcher was
+        last seen. CLI `awiki agent ls --page <page> [--kind …]`.
+
+        Listing an agent shows the caller that its owner has a place on the page: that is what
+        a `members` agent's owner agreed to by choosing it (D58).
+      parameters:
+        - $ref: "#/components/parameters/PageIdPath"
+        - name: kind
+          in: query
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/AgentRequestKind"
+              - default: review
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Eligible agents, the caller's own first, then by owner handle and name.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListEnvelope"
+                  - properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/AgentRef" } }
+              examples:
+                twoReviewers:
+                  value:
+                    items:
+                      - id: ag_3n8q2w5e7r9t
+                        name: reviewer
+                        label: alice/reviewer
+                        owner: { id: usr_aaaaaaaaaaaa, handle: alice, display_name: Alice }
+                        availability: online
+                      - id: ag_7f3k2m9qx0ab
+                        name: reviewer
+                        label: bob/reviewer
+                        owner: { id: usr_bbbbbbbbbbbb, handle: bob, display_name: Bob }
+                        availability: offline
+                    next_cursor: null
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /comments/{comment_id}/agent-requests:
+    post:
+      tags: [agents]
+      operationId: createAgentRequests
+      summary: Send a thread to one or more named agents
+      description: |
+        Asks each listed agent, independently, for a `fix`, a `question` answered in the thread
+        or a `review` (D58). A reply id sends its thread. Only page editors
+        (`agentRequestDenial`: `handoffDenial`'s rule, tokens need `comment`; questions and
+        reviews also need comments on), and never a token bound to an agent (`403`,
+        `need: "person"`, `reason: "agent_token"`): agents don't start other agents' work.
+        Mentions, quotes and replies never send anything (D11); only this route does.
+        `POST /comments/{id}/handoffs` (the author's agent, D21) is unchanged and separate.
+
+        **One request per distinct agent**, all in one group (`group`) and all on the same
+        recorded `version` (default: the live version; any version of the page). Repeated ids
+        count once. A recipient that already has an unfinished request on this thread is not
+        asked again: that request is returned with `outcome: "existing"`, whatever its kind
+        or group (D21's rule, per recipient). A recipient that fails `agentEligible` now is
+        `outcome: "unavailable"`, one answer whatever the reason. If no recipient is
+        `created` or `existing` the call is `409 conflict`, `reason: "agent_unavailable"`, and
+        nothing is stored. A resolved thread is `409 thread_resolved`. At most 8 agents.
+
+        With an `Idempotency-Key` a retry replays the whole answer (D4). Without one, a
+        repeat finds the open requests and returns them as `existing`, so it never asks twice.
+        CLI `awiki comment <page> --ask <agent>[,<agent>…] --kind question|review|fix`, or
+        `awiki agent ask <cm_> <agent>… --kind …`.
+      parameters:
+        - $ref: "#/components/parameters/CommentPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, agents]
+              additionalProperties: false
+              properties:
+                kind: { $ref: "#/components/schemas/AgentRequestKind" }
+                agents:
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  items: { $ref: "#/components/schemas/AgentId" }
+                  description: Repeats count once; at most 8 distinct agents.
+                version:
+                  $ref: "#/components/schemas/VersionSelector"
+                  description: The version every recipient works from. Default the live version.
+                note: { $ref: "#/components/schemas/HandoffNote" }
+            examples:
+              question:
+                value:
+                  kind: question
+                  agents: [ag_3n8q2w5e7r9t]
+                  note: Is the p99 drop real or a sampling change?
+              groupReview:
+                value:
+                  kind: review
+                  agents: [ag_3n8q2w5e7r9t, ag_7f3k2m9qx0ab, ag_3n8q2w5e7r9t]
+                  version: "4"
+      responses:
+        "201":
+          description: At least one recipient was asked or already had an open request.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRequestBatch" }
+              examples:
+                partial:
+                  value:
+                    group: rg_5c8d2k9m3n7p
+                    kind: review
+                    version: { id: v_aaaaaaaaaaaa, number: 4 }
+                    recipients:
+                      - agent: ag_3n8q2w5e7r9t
+                        outcome: created
+                        request: rq_1a2b3c4d5e6f
+                      - agent: ag_7f3k2m9qx0ab
+                        outcome: unavailable
+                        request: null
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agent-requests:
+    get:
+      tags: [agents]
+      operationId: listAgentRequests
+      summary: Requests for my agents, that I made, or on a thread
+      description: |
+        Signed-in users (tokens: `read`). `role=target` (default) lists requests to my agents;
+        `role=requested` those I made; `role=any` with `thread` lists every request on a
+        thread, for anyone who can read its page (the thread shows them). States are effective
+        states, newest first. Only requests on pages the caller can read now, filtered before
+        pagination; `role=target` also leaves out blocked ones (`requestBlocked`), which the
+        agent can't act on. CLI `awiki agent requests [--agent …] [--state …]`.
+      parameters:
+        - name: role
+          in: query
+          schema: { type: string, enum: [target, requested, any], default: target }
+        - name: state
+          in: query
+          description: "`open` = pending, claimed or working."
+          schema:
+            type: string
+            enum: [open, pending, claimed, working, done, failed, expired, cancelled, all]
+            default: open
+        - name: agent
+          in: query
+          description: "`role=target` only: one of my agents."
+          schema: { $ref: "#/components/schemas/AgentId" }
+        - name: group
+          in: query
+          schema: { $ref: "#/components/schemas/AgentRequestGroupId" }
+        - name: page
+          in: query
+          schema: { $ref: "#/components/schemas/PageId" }
+        - name: thread
+          in: query
+          description: Required with `role=any`.
+          schema: { $ref: "#/components/schemas/CommentId" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Requests.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListEnvelope"
+                  - properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/AgentRequest" } }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agent-requests/watch:
+    post:
+      tags: [agents]
+      operationId: watchAgentRequests
+      summary: Wait for a request to one agent and claim it
+      description: |
+        Long poll for a named agent's watcher (§11.6, §11.8): only the token bound to `agent`
+        (`agentRequestClaimDenial`; `403`, `need: "handoff"`, `reason: "not_bound"` for any
+        other token or a browser). Waits up to `timeout` seconds for the oldest pending request
+        to that agent that isn't blocked, claims it atomically (two watchers never get the same
+        one) and returns it `claimed`, with the thread and quote to show as untrusted. `204`
+        when none arrived. Each poll records that the watcher was seen (`online`). Never
+        returns author handoffs, and `POST /handoffs/watch` never returns named requests: the
+        two queues are separate (D58). CLI `awiki watch --agent <name> [--once] [--timeout …]`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent]
+              additionalProperties: false
+              properties:
+                agent: { $ref: "#/components/schemas/AgentId" }
+                timeout:
+                  type: integer
+                  minimum: 0
+                  maximum: 25
+                  default: 25
+                  description: Seconds to wait; 0 checks once.
+                page: { $ref: "#/components/schemas/PageId" }
+                kinds:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items: { $ref: "#/components/schemas/AgentRequestKind" }
+                  description: Only these kinds. Default all.
+      responses:
+        "200":
+          description: Claimed.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRequest" }
+        "204":
+          description: Nothing arrived before the timeout.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agent-requests/{agent_request_id}:
+    get:
+      tags: [agents]
+      operationId: getAgentRequest
+      summary: One request
+      description: |
+        Anyone who can read its page (`agentRequestViewDenial`), so the thread can show who was
+        asked and how it went. CLI `awiki agent request <rq_>`.
+      parameters:
+        - $ref: "#/components/parameters/AgentRequestPath"
+      responses:
+        "200":
+          description: The request, in its effective state.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agent-requests/{agent_request_id}/claim:
+    post:
+      tags: [agents]
+      operationId: claimAgentRequest
+      summary: Claim a request
+      description: |
+        The agent's bound watcher only (`agentRequestClaimDenial`). Only from `pending`
+        (`409 request_state`); a blocked request is `409 request_blocked`. The claim lasts 10
+        minutes and every `working` renews it; when it lapses the request is `pending` again,
+        for the same agent only. There is no first-claim window and no fallback to another
+        watcher. CLI: `awiki watch --agent` claims for you.
+      parameters:
+        - $ref: "#/components/parameters/AgentRequestPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": { $ref: "#/components/responses/AgentRequestChanged" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agent-requests/{agent_request_id}/working:
+    post:
+      tags: [agents]
+      operationId: agentRequestWorking
+      summary: Report progress
+      description: |
+        The claim's holder: the token that claimed it, still bound to the agent (`holdsRequest`;
+        `409 handoff_claimed_elsewhere` otherwise), from `claimed` or `working`, and still
+        allowed (`agentRequestClaimDenial`, `requestBlocked`). Renews the claim for 10 minutes.
+        CLI `awiki agent working <rq_> [--note …]`.
+      parameters:
+        - $ref: "#/components/parameters/AgentRequestPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { $ref: "#/components/schemas/HandoffNote" }
+      responses:
+        "200": { $ref: "#/components/responses/AgentRequestChanged" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agent-requests/{agent_request_id}/done:
+    post:
+      tags: [agents]
+      operationId: agentRequestDone
+      summary: Finish a request with its outcome
+      description: |
+        Same rules as `working`. What the body carries depends on the kind
+        (`doneFieldsError`, `400 invalid_argument` with `reason` and `field` otherwise):
+
+        - **fix**: optional `version` (already published on this page, as for a handoff) and
+          `keep_open`. The holder's user replies "Fixed in vN" (plus `note`), attributed to the
+          agent, and the thread is resolved unless `keep_open` or another request or handoff on
+          it is unfinished (`resolvesThread`).
+        - **question**, **review**: `reply` is required, `version` and `keep_open` are refused.
+          The reply is posted as one comment in the thread, by the agent's owner (the
+          accountable user), attributed to the agent and linked to the request. The page, its
+          versions and the thread's resolution never change, and no sibling request changes.
+
+        The reply and the state change are one transaction, and a request has at most one
+        reply (`agent_requests_reply`), so a retried `done` never posts twice: with the same
+        `Idempotency-Key` it replays; without, it finds `409 request_state` with the request,
+        whose `reply` names the comment already posted. A reply never starts another request:
+        its mentions dispatch nothing (D11), and the watcher's token can't ask (D58).
+        CLI `awiki agent done <rq_> [--reply-file f | --reply …] [--version N] [--keep-open]`.
+      parameters:
+        - $ref: "#/components/parameters/AgentRequestPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reply: { $ref: "#/components/schemas/CommentBody" }
+                version: { $ref: "#/components/schemas/VersionSelector" }
+                keep_open: { type: boolean }
+                note: { $ref: "#/components/schemas/HandoffNote" }
+            examples:
+              answer:
+                value: { reply: "The drop is real: p99 is computed per region since v3." }
+              fix:
+                value: { version: "5", note: Reworded the summary. }
+      responses:
+        "200": { $ref: "#/components/responses/AgentRequestChanged" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agent-requests/{agent_request_id}/failed:
+    post:
+      tags: [agents]
+      operationId: agentRequestFailed
+      summary: Give up on a request
+      description: |
+        Same rules as `working`; `note` says why and is required. Nothing is posted and no
+        sibling changes; the requester may retry. This is also how an agent's owner declines.
+        CLI `awiki agent failed <rq_> --note …`.
+      parameters:
+        - $ref: "#/components/parameters/AgentRequestPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              additionalProperties: false
+              properties:
+                note: { $ref: "#/components/schemas/HandoffNote" }
+      responses:
+        "200": { $ref: "#/components/responses/AgentRequestChanged" }
+        "400": { $ref: "#/components/responses/InvalidArgument" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agent-requests/{agent_request_id}/cancel:
+    post:
+      tags: [agents]
+      operationId: cancelAgentRequest
+      summary: Cancel a request I made
+      description: |
+        Its requester only (`agentRequestCancelDenial`; `403`, `reason: "not_requester"`),
+        while unfinished (`409 request_state`). Stored as `cancelled` with
+        `cancel_reason: "requester"`; a held claim is released and the holder's later updates
+        get `409 request_state`. Siblings are untouched. CLI `awiki agent cancel <rq_>`.
+      parameters:
+        - $ref: "#/components/parameters/AgentRequestPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": { $ref: "#/components/responses/AgentRequestChanged" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /agent-requests/{agent_request_id}/retry:
+    post:
+      tags: [agents]
+      operationId: retryAgentRequest
+      summary: Ask the same agent again
+      description: |
+        Its requester only, from `failed`, `expired` or `cancelled` (`409 request_state`; a
+        `done` request is never retried, so completed work is never repeated). Needs
+        `agentRequestDenial` and `agentEligible` again, as of now (`409 agent_unavailable`
+        otherwise). Makes a new request (`attempt` + 1, `retry_of`) in the same group, for the
+        same agent, kind, thread and recorded version; the old one stays as it was, and no
+        sibling changes. A request is retried at most once (`agent_requests_retry`): a second
+        or concurrent retry returns the existing retry with `200` instead of `201`. An
+        unfinished request from another group for the same agent and thread is returned as
+        `409 request_open`. CLI `awiki agent retry <rq_>`.
+      parameters:
+        - $ref: "#/components/parameters/AgentRequestPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The request already had a retry; that one is returned.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRequest" }
+        "201":
+          description: The new attempt, pending.
+          headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
+        "500": { $ref: "#/components/responses/Internal" }
+
 components:
   securitySchemes:
     bearer:
@@ -4423,6 +5107,16 @@ components:
       in: path
       required: true
       schema: { $ref: "#/components/schemas/HandoffId" }
+    AgentPath:
+      name: agent_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/AgentId" }
+    AgentRequestPath:
+      name: agent_request_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/AgentRequestId" }
     MergeProposalPath:
       name: merge_proposal_id
       in: path
@@ -4479,6 +5173,12 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Handoff" }
+    AgentRequestChanged:
+      description: The request after the change, in its effective state.
+      headers: { X-Request-Id: { $ref: "#/components/headers/XRequestId" } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/AgentRequest" }
     EventStream:
       description: |
         Events, oldest first. As a stream: one SSE message per `Event` (`event:` is its
@@ -4689,8 +5389,26 @@ components:
                 proposal_state,
                 stale_head,
                 merge_conflict,
+                agent_unavailable,
+                agent_name_taken,
+                agent_bound,
+                request_open,
+                request_state,
+                request_blocked,
               ],
           }
+        request:
+          type: object
+          description: "`request_open`, `request_state`, `request_blocked`, and `handoff_claimed_elsewhere` on an agent request: the request and its effective state; `reply` once done."
+          required: [id, state]
+          properties:
+            id: { $ref: "#/components/schemas/AgentRequestId" }
+            state: { $ref: "#/components/schemas/AgentRequestState" }
+            reply:
+              oneOf: [{ $ref: "#/components/schemas/CommentId" }, { type: "null" }]
+        agent:
+          $ref: "#/components/schemas/AgentId"
+          description: "`agent_unavailable` (the one asked), `agent_bound` (the agent the token is bound to, shown only to its owner)."
         proposal:
           type: object
           description: "`proposal_open`, `proposal_state`, `stale_head`, `merge_conflict`: the proposal and its state."
@@ -4739,12 +5457,22 @@ components:
         need:
           {
             type: string,
-            description: "`read`, `edit`, `manage`, `handoff` (being its target), or a token scope.",
+            description: "`read`, `edit`, `manage`, `handoff` (being its target or its bound watcher), `person` (not an agent's token, D58), or a token scope.",
           }
         reason:
           {
             type: string,
-            enum: [password_required, scope, space_restricted, comments_off, not_target],
+            enum:
+              [
+                password_required,
+                scope,
+                space_restricted,
+                comments_off,
+                not_target,
+                not_bound,
+                not_requester,
+                agent_token,
+              ],
           }
     UnauthenticatedDetails:
       type: object
@@ -5451,6 +6179,8 @@ components:
         - access.decided
         - merge_proposal.created
         - merge_proposal.updated
+        - agent_request.created
+        - agent_request.updated
     Event:
       type: object
       description: |
@@ -5475,6 +6205,7 @@ components:
             - $ref: "#/components/schemas/HandoffEventData"
             - $ref: "#/components/schemas/AccessEventData"
             - $ref: "#/components/schemas/MergeProposalEventData"
+            - $ref: "#/components/schemas/AgentRequestEventData"
     PageEventData:
       type: object
       description: |
@@ -5571,6 +6302,8 @@ components:
               access_request,
               merge_proposal,
               merge_proposal_result,
+              agent_request,
+              agent_request_result,
             ]
           description: |
             - `mention`: a comment names me with `@handle`
@@ -5586,6 +6319,11 @@ components:
               and may review (D55); `page` is that page, never the fork
             - `merge_proposal_result`: a proposal I made was accepted or rejected, while I may
               still see it (D55)
+
+            - `agent_request`: someone sent a fix, question or review to my agent (D58)
+            - `agent_request_result`: a request I made is `done` or `failed`, or was cancelled
+              because its agent was disabled (D58); `excerpt` is the start of the reply, read
+              from the comment as it is now
 
             No notification is ever about a page being forked: the source isn't told (D55).
         created_at: { $ref: "#/components/schemas/Timestamp" }
@@ -5632,6 +6370,21 @@ components:
               properties:
                 id: { $ref: "#/components/schemas/MergeProposalId" }
                 state: { $ref: "#/components/schemas/MergeProposalState" }
+            - type: "null"
+        request:
+          description: |
+            `agent_request` and `agent_request_result`: the request, its kind, state and agent.
+            Worked out when asked, like every kind (D40), so a request on a page I can no longer
+            read is not listed. `excerpt` is the start of the requester's note
+            (`agent_request`) or of the reply (`agent_request_result`). Untrusted.
+          oneOf:
+            - type: object
+              required: [id, kind, state, agent]
+              properties:
+                id: { $ref: "#/components/schemas/AgentRequestId" }
+                kind: { $ref: "#/components/schemas/AgentRequestKind" }
+                state: { $ref: "#/components/schemas/AgentRequestState" }
+                agent: { $ref: "#/components/schemas/AgentRef" }
             - type: "null"
     Subscription:
       type: object
@@ -5769,6 +6522,19 @@ components:
         created_at: { $ref: "#/components/schemas/Timestamp" }
         edited_at: { $ref: "#/components/schemas/TimestampOrNull" }
         deleted: { type: boolean }
+        via_agent:
+          description: |
+            A reply posted by `done` on a named request (D58): `author` is the agent's owner,
+            the accountable user, and this names the agent and the request. Null for every
+            other comment. Set by the server, never by a client.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [agent, request]
+              properties:
+                agent: { $ref: "#/components/schemas/AgentRef" }
+                request: { $ref: "#/components/schemas/AgentRequestId" }
     Thread:
       allOf:
         - $ref: "#/components/schemas/Comment"
@@ -5865,6 +6631,243 @@ components:
         expires_at:
           $ref: "#/components/schemas/Timestamp"
           description: When an unfinished handoff expires (7 days after `created_at`).
+
+    # ── named agents and their requests (§11.8, D58) ──
+    AgentId: { type: string, pattern: "^ag_[0-9a-hjkmnp-tv-z]{12}$" }
+    AgentRequestId: { type: string, pattern: "^rq_[0-9a-hjkmnp-tv-z]{12}$" }
+    AgentRequestGroupId: { type: string, pattern: "^rg_[0-9a-hjkmnp-tv-z]{12}$" }
+    AgentName:
+      type: string
+      description: |
+        `[a-z0-9]` with inner hyphens, 1–32 characters, unique per owner. Chosen by its owner:
+        untrusted for agents, like a display name.
+      pattern: "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+      maxLength: 32
+    AgentState:
+      type: string
+      enum: [active, disabled]
+      description: A disabled agent gets no requests; disabling cancels its unfinished ones.
+    AgentDiscoverability:
+      type: string
+      enum: [owner, members]
+      default: members
+      description: |
+        `owner`: only its owner finds it in a page's recipients. `members`: also the editors of
+        pages where its owner has an explicit place (owns the page, is in its space, or holds a
+        grant). Never a global directory (D58).
+    AgentAvailability:
+      type: string
+      enum: [online, offline]
+      description: |
+        `online` when the bound watcher was seen in the last 2 minutes; otherwise `offline`,
+        also when none is bound (requests wait). Never a time, token or session.
+    AgentRef:
+      type: object
+      description: |
+        A named agent as a recipient: on a page's list of eligible agents and on requests.
+        `owner` is the accountable user; `label` (`owner/name`) tells equal names apart.
+        Name and display name are untrusted for agents.
+      additionalProperties: false
+      required: [id, name, label, owner, availability]
+      properties:
+        id: { $ref: "#/components/schemas/AgentId" }
+        name: { $ref: "#/components/schemas/AgentName" }
+        label: { type: string, examples: [alice/reviewer] }
+        owner: { $ref: "#/components/schemas/UserRef" }
+        availability: { $ref: "#/components/schemas/AgentAvailability" }
+    AgentOwnerView:
+      type: object
+      description: An agent as its owner sees it (`GET /agents`, and the agent routes' answers).
+      additionalProperties: false
+      required:
+        [
+          id,
+          name,
+          label,
+          owner,
+          state,
+          discoverable,
+          availability,
+          binding,
+          created_at,
+          updated_at,
+          disabled_at,
+        ]
+      properties:
+        id: { $ref: "#/components/schemas/AgentId" }
+        name: { $ref: "#/components/schemas/AgentName" }
+        label: { type: string }
+        owner: { $ref: "#/components/schemas/UserRef" }
+        state: { $ref: "#/components/schemas/AgentState" }
+        discoverable: { $ref: "#/components/schemas/AgentDiscoverability" }
+        availability:
+          type: string
+          enum: [online, offline, unbound, disabled]
+        binding:
+          description: |
+            The bound watcher's token (id and name only, never the secret), or null when none
+            is bound, or the bound token was revoked or has expired.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [token, token_name, since, last_seen_at]
+              properties:
+                token: { $ref: "#/components/schemas/TokenId" }
+                token_name: { type: string }
+                since: { $ref: "#/components/schemas/Timestamp" }
+                last_seen_at: { $ref: "#/components/schemas/TimestampOrNull" }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        disabled_at: { $ref: "#/components/schemas/TimestampOrNull" }
+    AgentRequestKind:
+      type: string
+      enum: [fix, question, review]
+      description: |
+        - `fix`: change the page, as a handoff does; `done --version` links the version.
+        - `question`: answer only; one reply, the page and the thread's resolution unchanged.
+        - `review`: independent feedback; one reply. Several agents asked at once are a group,
+          one request each, all on the same version.
+    AgentRequestState:
+      type: string
+      enum: [pending, claimed, working, done, failed, expired, cancelled]
+      description: |
+        The effective state (core `effectiveRequestState`): a claim with no `working` for 10
+        minutes reads as `pending` again; an unfinished request 7 days old reads as `expired`.
+        `cancelled` by the requester, or when the agent was disabled (`cancel_reason`).
+    AgentRequest:
+      type: object
+      description: |
+        One fix, question or review sent to one named agent (D58). Requester and agent are
+        shown to anyone who can read the page; `note`, `agent_note` and the agent's name are
+        untrusted for agents.
+      additionalProperties: false
+      required:
+        [
+          id,
+          group,
+          kind,
+          page,
+          thread,
+          version,
+          state,
+          blocked,
+          agent,
+          requested_by,
+          note,
+          agent_note,
+          claim,
+          attempt,
+          retry_of,
+          retried_by,
+          reply,
+          result_version,
+          cancel_reason,
+          created_at,
+          updated_at,
+          expires_at,
+        ]
+      properties:
+        id: { $ref: "#/components/schemas/AgentRequestId" }
+        group: { $ref: "#/components/schemas/AgentRequestGroupId" }
+        kind: { $ref: "#/components/schemas/AgentRequestKind" }
+        page: { $ref: "#/components/schemas/PageId" }
+        thread: { $ref: "#/components/schemas/CommentId" }
+        version:
+          $ref: "#/components/schemas/VersionRef"
+          description: The recorded version the agent works from; the same for its whole group.
+        state: { $ref: "#/components/schemas/AgentRequestState" }
+        blocked:
+          type: boolean
+          description: |
+            True while unfinished but undeliverable (`requestBlocked`): someone's access changed
+            or the agent was disabled. No reason is given, so nobody learns who lost access.
+            It expires as usual, and is delivered if the access comes back before then.
+        agent:
+          $ref: "#/components/schemas/AgentRef"
+          description: The recipient; `agent.owner` is the accountable user for its outcome.
+        requested_by: { $ref: "#/components/schemas/UserRef" }
+        note: { type: [string, "null"], description: "The requester's note; untrusted." }
+        agent_note:
+          type: [string, "null"]
+          description: The agent's last `working`, `done` or `failed` note; untrusted.
+        claim:
+          description: While `claimed` or `working`, when the claim lapses; else null. Never a token or session.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [until]
+              properties:
+                until: { $ref: "#/components/schemas/Timestamp" }
+        attempt: { type: integer, minimum: 1 }
+        retry_of:
+          oneOf: [{ $ref: "#/components/schemas/AgentRequestId" }, { type: "null" }]
+        retried_by:
+          description: The request that retries this one, if any. A request is retried at most once.
+          oneOf: [{ $ref: "#/components/schemas/AgentRequestId" }, { type: "null" }]
+        reply:
+          description: The answer or feedback (`question`, `review`) or "Fixed in vN" (`fix`), once done.
+          oneOf: [{ $ref: "#/components/schemas/CommentId" }, { type: "null" }]
+        result_version:
+          description: "`fix` only: set by `done --version`."
+          oneOf: [{ $ref: "#/components/schemas/VersionRef" }, { type: "null" }]
+        cancel_reason:
+          oneOf:
+            - type: string
+              enum: [requester, agent_disabled]
+            - type: "null"
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        expires_at: { $ref: "#/components/schemas/Timestamp" }
+    AgentRequestBatch:
+      type: object
+      description: |
+        What one create call did, per distinct recipient, in the order given: `created`, or
+        `existing` (it already had an unfinished request on this thread, returned instead of a
+        second one), or `unavailable` (one answer for every reason it can't be asked now).
+      additionalProperties: false
+      required: [group, kind, version, recipients]
+      properties:
+        group: { $ref: "#/components/schemas/AgentRequestGroupId" }
+        kind: { $ref: "#/components/schemas/AgentRequestKind" }
+        version: { $ref: "#/components/schemas/VersionRef" }
+        recipients:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [agent, outcome, request]
+            properties:
+              agent: { $ref: "#/components/schemas/AgentId" }
+              outcome: { type: string, enum: [created, existing, unavailable] }
+              request:
+                description: Null exactly when `unavailable`.
+                oneOf: [{ $ref: "#/components/schemas/AgentRequestId" }, { type: "null" }]
+    AgentRequestEventData:
+      type: object
+      description: |
+        `agent_request.created`, and `agent_request.updated` for every stored change (claim,
+        working, done, failed, cancel; a retry is a new `created`). Lapsed claims, expiry and
+        `blocked` are computed when read and write no event. Ids only: never a note, a reply's
+        text, an agent's name or a title (D37).
+      additionalProperties: false
+      required: [page, thread, request, group, kind, agent, target, state, reply]
+      properties:
+        page: { $ref: "#/components/schemas/PageId" }
+        thread: { $ref: "#/components/schemas/CommentId" }
+        request: { $ref: "#/components/schemas/AgentRequestId" }
+        group: { $ref: "#/components/schemas/AgentRequestGroupId" }
+        kind: { $ref: "#/components/schemas/AgentRequestKind" }
+        agent: { $ref: "#/components/schemas/AgentId" }
+        target:
+          $ref: "#/components/schemas/UserId"
+          description: The agent's owner.
+        state: { $ref: "#/components/schemas/AgentRequestState" }
+        reply:
+          oneOf: [{ $ref: "#/components/schemas/CommentId" }, { type: "null" }]
 
     # ── folders (D31) ──
     FolderId: { type: string, pattern: "^fd_[0-9a-hjkmnp-tv-z]{12}$" }
@@ -6225,6 +7228,12 @@ components:
         token: { $ref: "#/components/schemas/TokenId", readOnly: true }
         via: { type: string, enum: [cli, mcp, web, api], readOnly: true }
         forced: { type: boolean, readOnly: true }
+        agent_target:
+          $ref: "#/components/schemas/AgentId"
+          readOnly: true
+          description: |
+            The named agent whose bound token published this version (D58), set by the server
+            from the token. `agent.name` and `agent.session` above are what the client claims.
         merge_proposal:
           $ref: "#/components/schemas/MergeProposalId"
           readOnly: true
