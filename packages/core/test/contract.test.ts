@@ -4,7 +4,8 @@ import { parse } from "yaml";
 import { ERROR_EXIT, ERROR_RETRYABLE, ERROR_STATUS, type ErrorCode } from "../src/errors.js";
 
 // Keeps the three error lists in sync: core/errors.ts, api/openapi.yaml, docs/errors.md.
-// The fork and merge proposal contract (D55) is in contract-forks.test.ts.
+// The fork and merge proposal contract (D55) is in contract-forks.test.ts, and
+// the named agents contract (D58) in contract-agents.test.ts.
 
 const root = new URL("../../../", import.meta.url);
 const spec = parse(readFileSync(new URL("api/openapi.yaml", root), "utf8"));
@@ -189,6 +190,24 @@ describe("route contract", () => {
     "POST /merge-proposals/{merge_proposal_id}/accept",
     "POST /merge-proposals/{merge_proposal_id}/reject",
     "POST /merge-proposals/{merge_proposal_id}/withdraw",
+    // v0.7 named agents, questions and reviews (D58)
+    "GET /agents",
+    "POST /agents",
+    "GET /agents/{agent_id}",
+    "PATCH /agents/{agent_id}",
+    "PUT /agents/{agent_id}/binding",
+    "DELETE /agents/{agent_id}/binding",
+    "GET /pages/{page_id}/agents",
+    "POST /comments/{comment_id}/agent-requests",
+    "GET /agent-requests",
+    "POST /agent-requests/watch",
+    "GET /agent-requests/{agent_request_id}",
+    "POST /agent-requests/{agent_request_id}/claim",
+    "POST /agent-requests/{agent_request_id}/working",
+    "POST /agent-requests/{agent_request_id}/done",
+    "POST /agent-requests/{agent_request_id}/failed",
+    "POST /agent-requests/{agent_request_id}/cancel",
+    "POST /agent-requests/{agent_request_id}/retry",
     // §18.6 metrics (#156); outside /api/v1
     "GET /metrics",
   ].sort();

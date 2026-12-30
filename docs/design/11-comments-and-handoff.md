@@ -93,6 +93,7 @@ stateDiagram-v2
 - **Expiry is computed when read** (`effectiveState` in `core/handoffs.ts`, D36): no job rewrites rows. A handoff unfinished 7 days after it was made reads as `expired`.
 - **Done**: `--version N` links a version already published (the route publishes nothing); the holder replies on the thread "Fixed in v5" (plus the note) and resolves it unless `--keep-open`. **Failed** needs a note and leaves the thread open.
 - Every stored state change is an event (`handoff.created`, `handoff.updated`, §15.1), so the browser shows progress live ("Agent is working on this…"). Lapses and expiry, being computed, write no event.
+- Handoffs always go to the author. Asking a chosen agent, a question or a review is a separate queue with its own routes and watch (§11.8, D58); nothing in this section changes for it, and neither queue ever delivers the other's work.
 
 ## 11.6 `awiki watch`
 
@@ -105,6 +106,7 @@ $ awiki watch --json
 - `--once` returns after the first handoff; without it, prints one JSON line per handoff until timeout.
 - Claims atomically: two watchers never get the same handoff.
 - Agent skills (§17.2) teach the loop: watch → working → fix → publish → done.
+- `awiki watch --agent <name>` (v0.7) watches a named agent's queue instead (`POST /agent-requests/watch`, §11.8). It works only with the token bound to that agent, and never returns author handoffs; plain `awiki watch` never returns named requests.
 
 ## 11.7 Local review server
 
@@ -119,3 +121,35 @@ $ awiki watch --json
 Only one agent session "owns" a review server; a second `review wait` gets `conflict` (`owned`) unless `--takeover`.
 
 **Security.** Notes become work for an agent, so nothing but the person's browser may write them. The server listens on 127.0.0.1 only and checks `Host` (DNS rebinding); every request needs the review's random key (a `SameSite=Strict` cookie set by the opened address, or a bearer token for the CLI, kept in a 0600 file in the state directory); browser writes also need our `Origin`. The draft runs in the usual sandbox from a second port, with the content origin's CSP, so it can't reach the API. A review with no open tab and no waiting agent stops after 8 hours.
+
+## 11.8 Named agents, questions and reviews (v0.7)
+
+D58 (contract for #226, #228–#230); migration `0027_agent_targets`, `api/openapi.yaml` tag `agents`, `core/agents.ts` and `core/permissions-agents.ts` (§12.12).
+
+- **An agent** (`ag_…`) is a name its owner gives to one watcher: `awiki agent register reviewer` run with the watcher's token binds that token (`awiki agent bind` rebinds). Only the bound token may watch, claim and answer the agent's requests; display names and agent session ids prove nothing. Owners rename, set discoverability (`owner` or `members`), disable, enable, bind and unbind their own agents (`awiki agent …`); nobody else sees an agent except as a recipient. Pickers show `owner/name`.
+- **Finding one**: `GET /pages/:id/agents?kind=` lists, for an editor of the page, the active agents that are theirs or `members`-discoverable with an owner who has an explicit place on the page (owner, space role or grant) and who can carry the kind out, filtered before pagination. There is no global directory. Availability is `online` or `offline`.
+- **Asking**: `POST /comments/:id/agent-requests` with `kind` (`fix`, `question`, `review`) and up to 8 agents makes one request per distinct agent (`rq_…`), in one group, all on one recorded version. Page editors only; never a token bound to an agent (no agent asks another). A recipient that already has an unfinished request on the thread is returned, not asked twice (D21's rule, per recipient); one that can't be asked now is reported `unavailable`. Being asked grants nothing: a request reaches only an agent whose owner can already read the page (and edit it, for a fix).
+- **Working**: the watcher claims (10-minute lease, renewed by `working`, as §11.5), and answers with `done`. A fix links a version and resolves the thread unless something else on it is still open; a question or a review posts exactly one reply, by the owner, marked with the agent (`via_agent`), and changes neither the page nor the thread's resolution. `failed` gives up; the requester can `cancel` or `retry` (failed, expired or cancelled only; never a done one). Siblings never affect each other.
+- **Access** is checked at every step. A request someone can no longer deliver or act on is `blocked`: skipped by the watch, refused on claim and update, hidden from those who can't read the page, and shown to the requester without a reason.
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: POST /comments/:id/agent-requests (one per agent),<br/>or retry of a failed/expired/cancelled one
+  pending --> claimed: awiki watch --agent (bound token only)
+  claimed --> working: awiki agent working
+  working --> working: awiki agent working (renews)
+  claimed --> done: awiki agent done (reply, or --version for a fix)
+  working --> done: awiki agent done
+  claimed --> failed: awiki agent failed --note …
+  working --> failed: awiki agent failed --note …
+  claimed --> pending: claim lapses (10 min)
+  working --> pending: claim lapses (10 min)
+  pending --> expired: 7 days after it was made
+  pending --> cancelled: requester cancels, or the agent is disabled
+  claimed --> cancelled: requester cancels, or the agent is disabled
+  working --> cancelled: requester cancels, or the agent is disabled
+  done --> [*]
+  failed --> [*]
+  expired --> [*]
+  cancelled --> [*]
+```

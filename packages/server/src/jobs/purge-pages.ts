@@ -169,8 +169,10 @@ async function purgePages(tx: Ctx, ids: string[]): Promise<PurgeCounts> {
     .where((eb) => eb.or([eb("page_id", "in", ids), eb("source_page_id", "in", ids)]))
     .execute();
 
-  // Review: handoffs name threads and versions; reactions name comments.
+  // Review: handoffs and agent requests (D58) name threads, replies and versions;
+  // reactions name comments. Agents belong to their owners and stay.
   await q.deleteFrom("handoffs").where("page_id", "in", ids).execute();
+  await q.deleteFrom("agent_requests").where("page_id", "in", ids).execute();
   await q.deleteFrom("reactions").where("comment_id", "in", commentIds).execute();
   // Replies name their parent; both engines check that at the end of the statement.
   const comments = n(await q.deleteFrom("comments").where("page_id", "in", ids).executeTakeFirst());

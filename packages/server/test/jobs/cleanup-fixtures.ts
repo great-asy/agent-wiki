@@ -155,6 +155,69 @@ export async function seedPage(db: Db, clock: TestClock, ownerId: string, otherI
           expires_at: now + 7 * DAY,
         })
         .execute();
+      // Named agent requests (D58): a done question whose reply is on this page,
+      // and its retry chain's first attempt. The agent itself is the owner's and stays.
+      const agent = newId("agent");
+      await q
+        .insertInto("agents")
+        .values({
+          id: agent,
+          owner_id: ownerId,
+          name: newId("agent").slice(3),
+          discoverable: "members",
+          state: "active",
+          token_id: null,
+          bound_at: null,
+          last_seen_at: null,
+          created_at: now,
+          updated_at: now,
+          disabled_at: null,
+        })
+        .execute();
+      const group = newId("agent_request_group");
+      const failed = newId("agent_request");
+      const request = {
+        group_id: group,
+        page_id: page.id,
+        thread_id: root,
+        version_id: version.id,
+        agent_id: agent,
+        target_user_id: ownerId,
+        requested_by: otherId,
+        note: null,
+        agent_note: null,
+        claimed_by_token: null,
+        lease_until: null,
+        result_version_id: null,
+        cancel_reason: null,
+        created_at: now,
+        updated_at: now,
+        expires_at: now + 7 * DAY,
+      };
+      await q
+        .insertInto("agent_requests")
+        .values({
+          ...request,
+          id: failed,
+          kind: "review",
+          state: "failed",
+          attempt: 1,
+          retry_of: null,
+          reply_comment_id: null,
+        })
+        .execute();
+      await q
+        .insertInto("agent_requests")
+        .values({
+          ...request,
+          id: newId("agent_request"),
+          kind: "review",
+          state: "done",
+          attempt: 2,
+          retry_of: failed,
+          reply_comment_id: reply,
+        })
+        .execute();
       await q
         .insertInto("grants")
         .values({
@@ -377,6 +440,7 @@ export async function rowsOf(db: Db, pageId: string, versionId: string) {
     version_assets: await count(db, "version_assets", "version_id", versionId),
     comments: await count(db, "comments", "page_id", pageId),
     handoffs: await count(db, "handoffs", "page_id", pageId),
+    agent_requests: await count(db, "agent_requests", "page_id", pageId),
     grants: await count(db, "grants", "page_id", pageId),
     share_links: await count(db, "share_links", "page_id", pageId),
     access_requests: await count(db, "access_requests", "page_id", pageId),

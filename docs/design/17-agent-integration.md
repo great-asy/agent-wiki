@@ -44,3 +44,5 @@ The settings files are the person's: only our own entry is added, updated or rem
 ## 17.5 Agent identity
 
 The CLI detects the agent and session from environment variables and records them in provenance (§7.6): `CLAUDE_SESSION_ID`/`CLAUDECODE` (Claude Code), `CODEX_*` (Codex), `CURSOR_*` (Cursor), or the generic `AWIKI_AGENT` and `AWIKI_AGENT_SESSION`. The table of known variables lives in `core` and is easy to extend. Session ids are what handoffs target (§11.5).
+
+These are claims a client makes about itself; they never prove which agent is which. A **named agent** (v0.7, §11.8, D58) is identified by the API token its owner bound to it: only that token watches and answers its requests, a reply it posts shows the owner as author and the agent in `via_agent`, and a version it publishes records the agent as `provenance.agent_target`, set by the server from the token.

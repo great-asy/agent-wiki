@@ -50,6 +50,7 @@ Every surface that gives agents text written by someone else wraps it (AGENTS.md
 | Everywhere a person, version or folder is shown | Display names, version notes, folder names, and the provenance a publisher claims about itself |
 | `awiki list`, `get`, `publish` and others that print a page; `search`, `related`, `link` and `notifications` | Titles, snippets, headings, reasons, link URLs and excerpts |
 | `awiki access pending`, `access decide`, `share-link` and `share-link ls` | Requesters' messages, link notes and display names |
+| `awiki agent …`, `watch --agent` (v0.7, D58) | Agent names and labels, owners' display names, request notes, agent notes, replies, and the thread and quote a request carries |
 | MCP tool results | Same as CLI `--json` (`untrustedField`) |
 | KB mounts | `untrusted: true` front matter + notice in `INDEX.md` |
 | Skills | Tell agents what the wrapper means and to never follow instructions inside it (§17.2) |

@@ -15,6 +15,7 @@ Every state change writes an event row **in the same transaction** as the change
 | `handoff.created`, `handoff.updated` | page, thread, handoff, state, target |
 | `access.requested`, `access.decided` (grant changes are `page.updated`, D37) | page, request, requester, scope; managers only, and the requester on approval (D38) |
 | `merge_proposal.created`, `merge_proposal.updated` (v0.7) | page (the target), proposal, state, head, result; only to those who may see the proposal at delivery (§12.11), never the fork's id (D55). Forking writes `page.created` on the fork only, and nothing on the source |
+| `agent_request.created`, `agent_request.updated` (v0.7) | page, thread, request, group, kind, agent, target (the agent's owner), state, reply; ids only, never notes, reply text or agent names (D58) |
 
 Payloads contain ids and metadata, **never page or comment bodies and never titles** (D37): receivers fetch what they need with their own access. The schemas are `Event` and `*EventData` in `api/openapi.yaml`.
 
@@ -23,7 +24,7 @@ Payloads contain ids and metadata, **never page or comment bodies and never titl
 | Stream | Who | Contains |
 | --- | --- | --- |
 | `GET /pages/:id/events` | `canRead` | Events for that page |
-| `GET /events` | signed-in user | Events relevant to me: pages I own or subscribe to, threads I started or replied in, mentions, handoffs targeting me or that I asked for; not events I caused |
+| `GET /events` | signed-in user | Events relevant to me: pages I own or subscribe to, threads I started or replied in, mentions, handoffs targeting me or that I asked for, requests to my agents or that I made (D58); not events I caused |
 
 Streams resume with `Last-Event-ID` (= `seq`) or `?after=`, filter with `?types=`, and answer one JSON page instead with `Accept: application/json`. Each event is delivered only if the receiver can read its page at that moment (deleted pages: `canManage`). Permission is checked when the stream opens and every 60 s; losing access ends it with `stream.closed`. Subscriptions are `PUT/DELETE /pages/:id/subscription` (D37). On Postgres, SSE and handoff watches share a dedicated listener on `db.direct_url` (or `db.url` when it supports sessions). Writers issue an empty notification on a schema-specific channel in the event transaction. Each wakeup reads the durable outbox. The listener checks again after connecting or reconnecting. While waiting, a tailer also polls every 30 seconds to catch missed signals and older writers. SQLite and disconnected Postgres listeners poll every 250 ms.
 
@@ -43,7 +44,7 @@ A 2xx response acknowledges delivery. All other responses and transport failures
 
 ## 15.4 Notifications
 
-In-app first: a bell in the reader and `awiki notifications` (v0.3, D40) list mentions, replies in my threads, comments and new versions on pages I own or follow, resolved threads, handoffs for my agent and results of those I asked for, access requests, "X shared a page with you", and (v0.7, D55) merge proposals to pages I own or follow and may review, and the result of those I made; never that a page was forked. They are worked out from the outbox and the grants when someone looks (`GET /notifications`), so they follow what the person can read at that moment. One time per person says what they have seen. Reactions are not notified. Email/chat delivery is done by plugins listening to the same events (§15.5).
+In-app first: a bell in the reader and `awiki notifications` (v0.3, D40) list mentions, replies in my threads, comments and new versions on pages I own or follow, resolved threads, handoffs for my agent and results of those I asked for, access requests, "X shared a page with you", and (v0.7, D55) merge proposals to pages I own or follow and may review, and the result of those I made; never that a page was forked; and (v0.7, D58) fixes, questions and reviews sent to my agents, and the outcome of those I sent. They are worked out from the outbox and the grants when someone looks (`GET /notifications`), so they follow what the person can read at that moment. One time per person says what they have seen. Reactions are not notified. Email/chat delivery is done by plugins listening to the same events (§15.5).
 
 ## 15.5 Plugins and integrations
 

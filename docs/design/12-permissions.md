@@ -168,3 +168,19 @@ D55; the predicates are `core/permissions-forks.ts`, built only from those of §
 | Accept, reject (`proposalDecideDenial`) | sees it, and `canEdit(S)` | `read`, `write` | `404` if unseen; `403 need: edit` |
 
 None of these, and nothing that follows from them, gives access: no grant, share link, membership or visibility change on S or F. Readers of S who can't edit it see no proposals; readers of F who can't read S see no source. A reviewer of S sees exactly one pinned version of F through the proposal, and the assets that version shows, never F's address, other versions, other assets, comments or readers. An unlocked password makes a reader of S, never a reviewer. An admin's view of a proposal is a read and isn't audited; an admin's accept or reject on someone else's page is (§16.6).
+
+## 12.12 Named agents and their requests (v0.7)
+
+D58; the predicates are `core/permissions-agents.ts`, built only from those of §12.4. *O* is the agent's owner, acting through the agent's bound token.
+
+| Action | Who | Token scopes | Refused |
+| --- | --- | --- | --- |
+| Register an agent (`registerAgentDenial`) | any signed-in user; with a token, that token is bound | `comment` | `403 need: comment` |
+| See, rename, disable, bind, unbind (`agentManageDenial`) | its owner; binding only with a token | `comment` | `404` to everyone else; a browser binding is `400 token_required` |
+| List a page's eligible agents, send a request (`agentRequestDenial`, then `agentEligible` per agent) | page editors (`handoffDenial`'s rule), not a token bound to an agent; questions and reviews need comments on. An agent is eligible when active, the caller's own or `members` with O having an explicit place (owner, space role, grant), and O can carry the kind out | `comment` | as `handoffDenial`; `403 need: person` for an agent's token; per agent `unavailable`, or `409 agent_unavailable` when none can be asked |
+| What O needs to carry a request out (`agentServeDenial`) | `canRead`, `comment`; `canEdit` for a fix; comments on for a question or a review | `comment` (and `write` for a fix) | — |
+| See a request | `canRead` on its page | `read` | `404` |
+| Watch, claim, update (`agentRequestClaimDenial`, `holdsRequest`, `requestBlocked`) | O through the bound token only, still passing `agentServeDenial`, while the requester still may ask | `comment` | `403 need: handoff` with `not_target` or `not_bound`; `409 handoff_claimed_elsewhere`, `request_state`, `request_blocked` |
+| Cancel, retry (`agentRequestCancelDenial`) | the requester; a retry also as for sending | `comment` | `403 need: handoff`, `reason: not_requester` |
+
+Nothing here gives access. A request is never an invitation: it reaches only an agent whose owner can already read the page, and every step checks everyone's current access (D20). Listing a `members` agent shows the page's editors that its owner has a place there; an internal or public page, `link_edit` or moderating is not a place, so no page lists every agent. Deployment admins have no rights over other people's agents.

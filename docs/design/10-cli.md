@@ -53,6 +53,9 @@ awiki
 ├─ fork <page>[@version] [--space s] [--slug s] [--title t] [--folder "<path>"]   [0.7]  §7.10, D55
 ├─ proposal create <fork> [--head N] [--note …] · proposal ls <page> [--as target|fork] [--state s] · proposal show <mp_> [--compare] [--rendered] · proposal pull <mp_> [--merged] [--out f] [--assets dir]   [0.7]  D55
 ├─ proposal update <mp_> --head N [--note …] · proposal accept <mp_> --head <v> --base <v> [--file f] [--title …] [--note …] · proposal reject <mp_> --head <v> [--note …] · proposal withdraw <mp_>   [0.7]  D55
+├─ agent register <name> [--owner-only] · agent ls [--page <page> --kind k] · agent show|rename|enable|disable|bind|unbind <name> · agent set <name> --discoverable owner|members   [0.7]  D58
+├─ agent ask <cm_> <agent>… --kind fix|question|review [--version N] [--note …] · comment … --ask <agent>[,…] --kind … · agent requests [--agent] [--state] · agent request <rq_>   [0.7]  §11.8
+├─ watch --agent <name> [--once] [--timeout 25] · agent working|failed <rq_> [--note …] · agent done <rq_> [--reply …|--reply-file f] [--version N] [--keep-open] · agent cancel|retry <rq_>   [0.7]  §11.8
 ├─ setup skills [--agent claude|codex|cursor|all] [--dry-run] [--link] [--force]   [0.2]  §17.2
 ├─ setup hooks [--agent claude|codex|all] [--dry-run] [--uninstall] · hook session-start   [0.3]  §17.4
 └─ server [--data dir] [--port p] [--content-port p] [--config file]             [0.1]  §18

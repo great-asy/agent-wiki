@@ -450,6 +450,58 @@ export interface MergeProposalsTable {
   updated_at: number;
 }
 
+/**
+ * A name an owner gives to one watcher (0027, §11.8, D58). Only the token in
+ * `token_id` may claim the agent's requests; one token binds at most one agent.
+ */
+export interface AgentsTable {
+  id: string;
+  owner_id: string;
+  name: string;
+  discoverable: "owner" | "members";
+  state: "active" | "disabled";
+  /** The bound watcher's token; null when unbound. A revoked or expired token binds nothing. */
+  token_id: string | null;
+  bound_at: number | null;
+  last_seen_at: number | null;
+  created_at: number;
+  updated_at: number;
+  disabled_at: number | null;
+}
+
+/**
+ * A fix, question or review sent to one named agent (0027, §11.8, D58). One
+ * create call is a group; at most one unfinished request per (thread, agent).
+ * Separate from `handoffs`, which keep D21's author-only rules.
+ */
+export interface AgentRequestsTable {
+  id: string;
+  group_id: string;
+  page_id: string;
+  thread_id: string;
+  /** The version asked about; the same for every request of a group. */
+  version_id: string;
+  kind: "fix" | "question" | "review";
+  agent_id: string;
+  /** The agent's owner: the accountable user. */
+  target_user_id: string;
+  requested_by: string;
+  state: "pending" | "claimed" | "working" | "done" | "failed" | "expired" | "cancelled";
+  note: string | null;
+  agent_note: string | null;
+  claimed_by_token: string | null;
+  lease_until: number | null;
+  attempt: number;
+  retry_of: string | null;
+  /** A done question's answer or review's feedback; unique. */
+  reply_comment_id: string | null;
+  result_version_id: string | null;
+  cancel_reason: "requester" | "agent_disabled" | null;
+  created_at: number;
+  updated_at: number;
+  expires_at: number;
+}
+
 /** What was indexed for a page (0012, §13.2, D39). */
 export interface SearchPagesTable {
   page_id: string;
@@ -545,6 +597,8 @@ export interface Database {
   handoffs: HandoffsTable;
   page_forks: PageForksTable;
   merge_proposals: MergeProposalsTable;
+  agents: AgentsTable;
+  agent_requests: AgentRequestsTable;
   search_pages: SearchPagesTable;
   search_chunks: SearchChunksTable;
   page_refs: PageRefsTable;
@@ -746,6 +800,43 @@ export const TABLES: Record<keyof Database, readonly string[]> = {
     "result_version_id",
     "created_at",
     "updated_at",
+  ],
+  agents: [
+    "id",
+    "owner_id",
+    "name",
+    "discoverable",
+    "state",
+    "token_id",
+    "bound_at",
+    "last_seen_at",
+    "created_at",
+    "updated_at",
+    "disabled_at",
+  ],
+  agent_requests: [
+    "id",
+    "group_id",
+    "page_id",
+    "thread_id",
+    "version_id",
+    "kind",
+    "agent_id",
+    "target_user_id",
+    "requested_by",
+    "state",
+    "note",
+    "agent_note",
+    "claimed_by_token",
+    "lease_until",
+    "attempt",
+    "retry_of",
+    "reply_comment_id",
+    "result_version_id",
+    "cancel_reason",
+    "created_at",
+    "updated_at",
+    "expires_at",
   ],
   search_pages: ["page_id", "version_id", "slug", "indexer", "indexed_at"],
   search_chunks: ["id", "page_id", "version_id", "ordinal", "heading", "text", "terms"],
