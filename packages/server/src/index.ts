@@ -8,6 +8,7 @@ import type { AppDeps, AppEnv } from "./http/env.js";
 import { loginLimiter } from "./http/login-limiter.js";
 import { ReadRecorder } from "./http/record-read.js";
 import { accountRoutes } from "./routes/accounts.js";
+import { agentLimiter, agentRoutes } from "./routes/agents.js";
 import { assetRoutes } from "./routes/assets.js";
 import { authRoutes } from "./routes/auth.js";
 import { blobRoutes } from "./routes/blobs.js";
@@ -92,6 +93,7 @@ export function createApp(given?: AppDeps, outbox?: OutboxTail): Hono<AppEnv> {
     eventRoutes(app, deps, tail);
     webhookRoutes(app, deps);
     handoffRoutes(app, deps, tail);
+    agentRoutes(app, deps, agentLimiter(deps.clock));
     notificationRoutes(app, deps);
     pageRoutes(app, deps);
     forkRoutes(app, deps);

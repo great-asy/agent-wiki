@@ -77,3 +77,7 @@ POST /api/v1/access-requests/:access_request_id/reject -> awiki access decide <a
 POST /api/v1/notifications/read -> awiki notifications read
 POST /api/v1/webhooks -> awiki webhook create <url> --types <list>
 DELETE /api/v1/webhooks/:webhook_id -> awiki webhook rm <wh_>
+POST /api/v1/agents -> awiki agent register <name>
+PATCH /api/v1/agents/:agent_id -> awiki agent rename <name> <new> · awiki agent set <name> --discoverable owner|members · awiki agent disable <name> · awiki agent enable <name>
+PUT /api/v1/agents/:agent_id/binding -> awiki agent bind <name>
+DELETE /api/v1/agents/:agent_id/binding -> awiki agent unbind <name>

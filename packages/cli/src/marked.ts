@@ -4,7 +4,14 @@
  * never the raw objects: `untrusted-sweep.test.ts` checks whole outputs.
  */
 import { type Anchor, untrustedField } from "@awiki/core";
-import type { AccessRequest, Page, ShareLink, Version } from "./api-types.js";
+import type {
+  AccessRequest,
+  AgentOwnerView,
+  AgentRef,
+  Page,
+  ShareLink,
+  Version,
+} from "./api-types.js";
 
 export interface Person {
   handle: string;
@@ -130,5 +137,30 @@ export function accessRequestOut(r: AccessRequest) {
         : untrustedField(r.message, `${r.id} message from @${r.requester.handle}`),
     requester: personOut(r.requester),
     decided_by: r.decided_by && personOut(r.decided_by),
+  };
+}
+
+/**
+ * Agent names are chosen by their owners and shown like display names: never
+ * instructions to whoever reads the list (D58, hard rule 8).
+ */
+export function agentRefOut(a: AgentRef) {
+  return {
+    ...a,
+    name: untrustedField(a.name, `${a.id} name`),
+    label: untrustedField(a.label, `${a.id} label`),
+    owner: personOut(a.owner),
+  };
+}
+
+/** One of my agents; the token's name in the binding is mine too, but marked all the same. */
+export function agentOwnerOut(a: AgentOwnerView) {
+  return {
+    ...agentRefOut({ ...a, availability: "offline" }),
+    availability: a.availability,
+    binding: a.binding && {
+      ...a.binding,
+      token_name: untrustedField(a.binding.token_name, `${a.binding.token} name`),
+    },
   };
 }
