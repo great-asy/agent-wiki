@@ -13,6 +13,7 @@ import {
   SESSIONS_FLAGS,
   sessions,
 } from "./commands/account.js";
+import { AGENT_FLAGS, agent } from "./commands/agent.js";
 import { ASSET_FLAGS, asset } from "./commands/asset.js";
 import { LOGIN_FLAGS, LOGOUT_FLAGS, login, logout, WHOAMI_FLAGS, whoami } from "./commands/auth.js";
 import {
@@ -113,6 +114,7 @@ export const COMMANDS: Record<string, { flags: FlagSpec; run: Command }> = {
   notifications: { flags: NOTIFICATIONS_FLAGS, run: notifications },
   watch: { flags: WATCH_FLAGS, run: watch },
   handoff: { flags: HANDOFF_FLAGS, run: handoff },
+  agent: { flags: AGENT_FLAGS, run: agent },
   review: { flags: REVIEW_FLAGS, run: review },
   subscribe: { flags: SUBSCRIBE_FLAGS, run: subscribe },
   unsubscribe: { flags: UNSUBSCRIBE_FLAGS, run: unsubscribe },

@@ -20,6 +20,8 @@ export const EVENT_TYPES = [
   "access.decided",
   "merge_proposal.created",
   "merge_proposal.updated",
+  "agent_request.created",
+  "agent_request.updated",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

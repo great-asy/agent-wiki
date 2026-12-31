@@ -164,3 +164,36 @@ export interface AccessRequest {
   decided_at: number | null;
   created_at: number;
 }
+
+/** `AgentRequestKind` (D58): what an agent may be asked for on a page. */
+export type AgentKind = "fix" | "question" | "review";
+export const AGENT_KINDS: readonly AgentKind[] = ["fix", "question", "review"];
+
+/** `AgentRef` (D58): a named agent as a recipient. Never a token or a session. */
+export interface AgentRef {
+  id: string;
+  name: string;
+  label: string;
+  owner: PersonRef;
+  availability: "online" | "offline";
+}
+
+/** `AgentOwnerView` (D58): one of my agents. The binding names the token, never its secret. */
+export interface AgentOwnerView {
+  id: string;
+  name: string;
+  label: string;
+  owner: PersonRef;
+  state: "active" | "disabled";
+  discoverable: "owner" | "members";
+  availability: "online" | "offline" | "unbound" | "disabled";
+  binding: {
+    token: string;
+    token_name: string;
+    since: number;
+    last_seen_at: number | null;
+  } | null;
+  created_at: number;
+  updated_at: number;
+  disabled_at: number | null;
+}

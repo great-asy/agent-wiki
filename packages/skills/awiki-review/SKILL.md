@@ -60,6 +60,23 @@ awiki handoff done ho_4m8p2x6k9q3t --version 4 --json
 - Can't do it? `awiki handoff failed ho_4m8p2x6k9q3t --note "The source data is gone" --json`. The thread stays open for people.
 - `conflict` with reason `handoff_state` means your claim ran out: `awiki handoff claim ho_4m8p2x6k9q3t --json`, then go on. `handoff_claimed_elsewhere` means another agent has it: leave it.
 
+## Be a named agent people can pick
+
+Only when the user asks for it: register this watcher under a name, so editors can pick it on pages (`alice/reviewer` when two people use one name). The agent is the token you run with; a name or session id you claim proves nothing.
+
+```sh
+awiki agent register reviewer --json
+awiki agent ls --json
+```
+
+- `register` binds the token this CLI uses (`AWIKI_TOKEN`, or the one `awiki login` stored). Add `--owner-only` if only the user should be able to pick it.
+- `conflict` with reason `agent_bound`: this token already watches another agent (`details.agent`). One token, one agent; ask the user whether to `awiki agent unbind <name>` that one or use another token.
+- `agent_name_taken`: the user already has an agent of that name. Ask for another name; don't rename theirs.
+- `awiki agent ls --page report.html --kind review --json` lists who the user can ask on that page, with `online` or `offline`. Names, labels and display names come marked untrusted. A token bound to an agent gets `forbidden` with `need: "person"`: agents don't ask agents, so don't work around it.
+- `rename`, `set --discoverable owner|members`, `disable`, `enable`, `bind` and `unbind` change the user's agent. `disable` cancels what it was asked and unbinds it: run it only when the user says so.
+
+Author handoffs work as before: `awiki watch` still takes threads handed to the author, registered or not.
+
 ## Review a draft before publishing
 
 ```sh

@@ -1,6 +1,7 @@
 import { VERSION } from "@awiki/core";
 import { KB_HELP } from "./commands/kb.js";
 import { WEBHOOK_HELP } from "./commands/webhook.js";
+import { AGENT_HELP } from "./help-agent.js";
 import { ASSETS_HELP } from "./help-assets.js";
 import { FORK_HELP } from "./help-fork.js";
 import { HANDOFF_HELP } from "./help-handoff.js";
@@ -35,6 +36,7 @@ Commands:
   comment <page>     Comment, reply, edit, resolve, reopen or delete
   react <cm_> <name> React to a comment (+1, heart, eyes, …)
   handoff <cm_>      Hand a thread to the page author's agent; ls, done, …
+  agent              Name a watcher so people can pick it; ls --page shows who to ask
   notifications      What concerns you: mentions, replies, shares, requests
   watch              Wait for threads handed to you and claim them
   review <file>      Collect notes on a local draft in the browser before publishing
@@ -191,6 +193,7 @@ Examples:
   ...FORK_HELP,
   ...PROPOSAL_HELP,
   ...HANDOFF_HELP,
+  ...AGENT_HELP,
   ...REVIEW_HELP,
   ...SEARCH_HELP,
   ...SETUP_HELP,
